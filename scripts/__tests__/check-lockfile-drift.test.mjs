@@ -1,239 +1,344 @@
 /**
- * End-to-end tests for scripts/check-lockfile-drift.sh
+ * Tests for scripts/check-lockfile-drift.sh
  *
- * The script is the "Lockfile Drift Check" CI gate. It resolves the repo root
- * from its own location and inspects fixed subprojects (`backend/`,
- * `frontend/`, `mobile/` as pnpm projects and the repo root as an npm
- * project). Each test therefore copies the script into a throwaway repo-shaped
- * directory and seeds real `package.json` / lockfile pairs with the actual
- * package managers, so a bug in the gate cannot silently disable it.
+ * Executes the real bash gate script inside isolated temporary repositories
+ * with deterministic PATH-scoped pnpm/npm shims so every sync, drift,
+ * stray-lockfile, missing-manifest, CLI flag, and missing-tool branch is
+ * exercised offline without mutating the repository working tree.
  *
  * Run: pnpm test:scripts
  */
 
-import { jest } from "@jest/globals";
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
 import { fileURLToPath } from "url";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SCRIPT = join(__dirname, "..", "check-lockfile-drift.sh");
-const PNPM_PROJECTS = ["backend", "frontend", "mobile"];
-const ROOTS = [];
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SCRIPTS_DIR = join(HERE, "..");
+const ROOT_DIR = join(SCRIPTS_DIR, "..");
+const SCRIPT = join(SCRIPTS_DIR, "check-lockfile-drift.sh");
+const CI_WORKFLOW = join(ROOT_DIR, ".github", "workflows", "ci.yml");
 
-jest.setTimeout(60_000);
+const BASH_BIN = execFileSync("which", ["bash"], { encoding: "utf8" }).trim();
+const CORE_UTILS = ["dirname", "mktemp", "cp", "rm", "cmp"].map((tool) => ({
+  name: tool,
+  target: execFileSync("which", [tool], { encoding: "utf8" }).trim(),
+}));
 
-function makeRoot() {
-  const root = mkdtempSync(join(tmpdir(), "lockfile-drift-test-"));
-  ROOTS.push(root);
-  mkdirSync(join(root, "scripts"), { recursive: true });
-  copyFileSync(SCRIPT, join(root, "scripts", "check-lockfile-drift.sh"));
-  return root;
+const TEMP_DIRS = [];
+
+const DEFAULT_ROOT_MANIFEST = {
+  private: true,
+  scripts: {
+    "test:scripts": "jest",
+  },
+};
+
+const DEFAULT_ROOT_LOCKFILE = {
+  lockfileVersion: 3,
+  requires: true,
+  packages: {},
+};
+
+function makeMockPnpmSource() {
+  return `#!${process.execPath}
+const fs = require("fs");
+const path = require("path");
+const args = process.argv.slice(2);
+const dirIdx = args.indexOf("--dir");
+const targetDir = dirIdx >= 0 ? path.basename(args[dirIdx + 1] || "") : "";
+if (process.env.MOCK_TRACE_FILE) {
+  fs.appendFileSync(process.env.MOCK_TRACE_FILE, "pnpm:" + targetDir + "\\n");
+}
+const failDirs = (process.env.MOCK_PNPM_FAIL_DIRS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+process.exit(failDirs.includes(targetDir) ? 1 : 0);
+`;
 }
 
-function writeManifest(root, dir, manifest) {
-  const target = dir ? join(root, dir) : root;
-  mkdirSync(target, { recursive: true });
-  writeFileSync(
-    join(target, "package.json"),
-    JSON.stringify(manifest, null, 2) + "\n",
-    "utf8",
+function makeMockNpmSource() {
+  return `#!${process.execPath}
+const fs = require("fs");
+if (process.env.MOCK_TRACE_FILE) {
+  fs.appendFileSync(process.env.MOCK_TRACE_FILE, "npm\\n");
+}
+if (process.env.MOCK_NPM_FAIL === "1") {
+  process.exit(1);
+}
+if (process.env.MOCK_NPM_REGEN_LOCKFILE) {
+  fs.writeFileSync("package-lock.json", process.env.MOCK_NPM_REGEN_LOCKFILE, "utf8");
+}
+process.exit(0);
+`;
+}
+
+function createFixtureWorkspace({
+  includePnpm = true,
+  includeNpm = true,
+  rootManifest = DEFAULT_ROOT_MANIFEST,
+  rootLockfile = DEFAULT_ROOT_LOCKFILE,
+  omitPnpmManifests = [],
+  omitPnpmLockfiles = [],
+  strayFiles = [],
+} = {}) {
+  const dir = join(
+    tmpdir(),
+    `lockfile-drift-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
-}
+  TEMP_DIRS.push(dir);
 
-function runTool(command, args, cwd) {
-  execFileSync(command, args, { cwd, stdio: "pipe", encoding: "utf8" });
-}
+  const scriptsDir = join(dir, "scripts");
+  const binDir = join(dir, "bin");
+  mkdirSync(scriptsDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
 
-/** Creates valid pnpm lockfiles for every pnpm-managed subproject. */
-function seedPnpm(root) {
-  for (const project of PNPM_PROJECTS) {
-    writeManifest(root, project, { name: project, version: "1.0.0" });
-    runTool(
-      "pnpm",
-      ["install", "--lockfile-only", "--ignore-scripts"],
-      join(root, project),
+  const scriptCopy = join(scriptsDir, "check-lockfile-drift.sh");
+  copyFileSync(SCRIPT, scriptCopy);
+  chmodSync(scriptCopy, 0o755);
+
+  for (const { name, target } of CORE_UTILS) {
+    symlinkSync(target, join(binDir, name));
+  }
+  symlinkSync(process.execPath, join(binDir, "node"));
+
+  if (includePnpm) {
+    const pnpmPath = join(binDir, "pnpm");
+    writeFileSync(pnpmPath, makeMockPnpmSource(), "utf8");
+    chmodSync(pnpmPath, 0o755);
+  }
+  if (includeNpm) {
+    const npmPath = join(binDir, "npm");
+    writeFileSync(npmPath, makeMockNpmSource(), "utf8");
+    chmodSync(npmPath, 0o755);
+  }
+
+  for (const pkg of ["backend", "frontend", "mobile"]) {
+    const pkgDir = join(dir, pkg);
+    mkdirSync(pkgDir, { recursive: true });
+    if (!omitPnpmManifests.includes(pkg)) {
+      writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: pkg }), "utf8");
+    }
+    if (!omitPnpmLockfiles.includes(pkg)) {
+      writeFileSync(join(pkgDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n", "utf8");
+    }
+  }
+
+  for (const relPath of strayFiles) {
+    writeFileSync(join(dir, relPath), "{}\n", "utf8");
+  }
+
+  if (rootManifest !== null) {
+    writeFileSync(
+      join(dir, "package.json"),
+      `${JSON.stringify(rootManifest, null, 2)}\n`,
+      "utf8",
     );
   }
-}
-
-/** Creates a valid npm lockfile for the npm-managed repo root. */
-function seedNpm(root) {
-  writeManifest(root, "", { name: "fixture-root", version: "1.0.0" });
-  runTool(
-    "npm",
-    [
-      "install",
-      "--package-lock-only",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-    ],
-    root,
-  );
-}
-
-/**
- * Runs the gate script from inside the fixture root. Returns the exit code and
- * captured output instead of throwing, so both pass and fail branches can be
- * asserted.
- */
-function runGate(root, args = []) {
-  try {
-    const stdout = execFileSync(
-      "bash",
-      [join(root, "scripts", "check-lockfile-drift.sh"), ...args],
-      { cwd: root, stdio: "pipe", encoding: "utf8" },
+  if (rootLockfile !== null) {
+    writeFileSync(
+      join(dir, "package-lock.json"),
+      `${JSON.stringify(rootLockfile, null, 2)}\n`,
+      "utf8",
     );
-    return { code: 0, stdout, stderr: "" };
-  } catch (err) {
-    return {
-      code: err.status ?? -1,
-      stdout: err.stdout?.toString() ?? "",
-      stderr: err.stderr?.toString() ?? "",
-    };
   }
+
+  return {
+    dir,
+    binDir,
+    scriptCopy,
+    run(args = [], extraEnv = {}) {
+      return spawnSync(BASH_BIN, [scriptCopy, ...args], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: binDir,
+          ...extraEnv,
+        },
+      });
+    },
+  };
 }
 
 afterAll(() => {
-  for (const root of ROOTS) {
-    if (existsSync(root)) rmSync(root, { recursive: true, force: true });
+  for (const dir of TEMP_DIRS) {
+    if (existsSync(dir)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 
-describe("scripts/check-lockfile-drift.sh — CLI", () => {
-  it("prints usage and exits 0 for --help", () => {
-    const root = makeRoot();
-    const result = runGate(root, ["--help"]);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain("Usage: ");
-    expect(result.stdout).toContain("--pnpm-only");
+describe("check-lockfile-drift.sh — script & CI validation", () => {
+  it("exists and has owner execute permission", () => {
+    expect(existsSync(SCRIPT)).toBe(true);
+    expect(statSync(SCRIPT).mode & 0o100).toBeTruthy();
   });
 
-  it("rejects an unknown argument with exit 1", () => {
-    const root = makeRoot();
-    const result = runGate(root, ["--bogus"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("unknown argument");
+  it("passes bash syntax check (bash -n)", () => {
+    const res = spawnSync(BASH_BIN, ["-n", SCRIPT], { encoding: "utf8" });
+    expect(res.status).toBe(0);
+    expect(res.stderr).toBe("");
+  });
+
+  it("is invoked in .github/workflows/ci.yml", () => {
+    const ciContent = readFileSync(CI_WORKFLOW, "utf8");
+    expect(ciContent).toContain("./scripts/check-lockfile-drift.sh");
   });
 });
 
-describe("scripts/check-lockfile-drift.sh — pnpm projects", () => {
-  it("passes when every pnpm lockfile is in sync and no stray npm lockfile exists", () => {
-    const root = makeRoot();
-    seedPnpm(root);
-    const result = runGate(root, ["--pnpm-only"]);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain("in sync with package.json");
-    expect(result.stdout).toContain("[lockfile-drift] OK");
+describe("check-lockfile-drift.sh — CLI flags & toolchain guards", () => {
+  it.each(["-h", "--help"])("prints usage and exits 0 on %s", (flag) => {
+    const res = spawnSync(BASH_BIN, [SCRIPT, flag], { encoding: "utf8" });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("Usage:");
   });
 
-  it("fails when a stray package-lock.json reappears in a pnpm-managed project", () => {
-    const root = makeRoot();
-    seedPnpm(root);
-    writeFileSync(
-      join(root, "backend", "package-lock.json"),
-      '{"lockfileVersion": 3}\n',
-      "utf8",
-    );
-
-    const result = runGate(root, ["--pnpm-only"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("backend/package-lock.json exists");
-    expect(result.stderr).toContain("pnpm-managed");
+  it("exits 1 on unknown CLI arguments", () => {
+    const res = spawnSync(BASH_BIN, [SCRIPT, "--unknown-flag"], { encoding: "utf8" });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("unknown argument '--unknown-flag'");
   });
 
-  it("fails when a pnpm-managed project is missing its lockfile", () => {
-    const root = makeRoot();
-    for (const project of PNPM_PROJECTS) {
-      writeManifest(root, project, { name: project, version: "1.0.0" });
-    }
+  it("skips npm root check when --pnpm-only is passed", () => {
+    const ws = createFixtureWorkspace({ rootLockfile: null });
+    const traceFile = join(ws.dir, "trace.log");
+    const res = ws.run(["--pnpm-only"], { MOCK_TRACE_FILE: traceFile });
 
-    const result = runGate(root, ["--pnpm-only"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("backend/pnpm-lock.yaml not found");
+    expect(res.status).toBe(0);
+    const trace = readFileSync(traceFile, "utf8").trim().split("\n");
+    expect(trace).toEqual(["pnpm:backend", "pnpm:frontend", "pnpm:mobile"]);
   });
 
-  it("fails when a pnpm lockfile has drifted from package.json", () => {
-    const root = makeRoot();
-    seedPnpm(root);
+  it("skips pnpm subproject checks when --npm-only is passed", () => {
+    const ws = createFixtureWorkspace({ strayFiles: ["backend/package-lock.json"] });
+    const traceFile = join(ws.dir, "trace.log");
+    const res = ws.run(["--npm-only"], { MOCK_TRACE_FILE: traceFile });
 
-    // Add a local file dependency after the lockfile was generated. This is
-    // offline and deterministic, but `--frozen-lockfile` sees an unrecorded
-    // dependency in package.json and refuses to proceed.
-    const localPkgDir = join(root, "backend", "local-pkg");
-    mkdirSync(localPkgDir, { recursive: true });
-    writeFileSync(
-      join(localPkgDir, "package.json"),
-      JSON.stringify({ name: "local-pkg", version: "1.0.0" }) + "\n",
-      "utf8",
-    );
-    writeManifest(root, "backend", {
-      name: "backend",
-      version: "1.0.0",
-      dependencies: { "local-pkg": "file:./local-pkg" },
+    expect(res.status).toBe(0);
+    const trace = readFileSync(traceFile, "utf8").trim().split("\n");
+    expect(trace).toEqual(["npm"]);
+  });
+
+  it("exits 1 when pnpm is not found on PATH", () => {
+    const ws = createFixtureWorkspace({ includePnpm: false });
+    const res = ws.run(["--pnpm-only"]);
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("pnpm not found on PATH");
+  });
+
+  it("exits 1 when npm is not found on PATH", () => {
+    const ws = createFixtureWorkspace({ includeNpm: false });
+    const res = ws.run(["--npm-only"]);
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("npm not found on PATH");
+  });
+});
+
+describe("check-lockfile-drift.sh — pnpm subprojects & root npm checks", () => {
+  it("exits 0 when all pnpm lockfiles and root npm lockfile are in sync", () => {
+    const ws = createFixtureWorkspace();
+    const res = ws.run();
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("[lockfile-drift] OK");
+  });
+
+  it.each(["backend/package-lock.json", "frontend/npm-shrinkwrap.json", "mobile/package-lock.json"])(
+    "exits 1 when stray %s exists in a pnpm-managed directory",
+    (strayFile) => {
+      const ws = createFixtureWorkspace({ strayFiles: [strayFile] });
+      const res = ws.run(["--pnpm-only"]);
+
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain(`${strayFile} exists`);
+      expect(res.stderr).toContain(`git rm ${strayFile}`);
+    },
+  );
+
+  it("exits 1 when a pnpm subproject is missing package.json or pnpm-lock.yaml", () => {
+    const ws = createFixtureWorkspace({
+      omitPnpmManifests: ["backend"],
+      omitPnpmLockfiles: ["mobile"],
+    });
+    const res = ws.run(["--pnpm-only"]);
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("backend/package.json not found");
+    expect(res.stderr).toContain("mobile/pnpm-lock.yaml not found");
+    expect(res.stderr).toContain("2 check(s) failed");
+  });
+
+  it("exits 1 when pnpm frozen-lockfile verification reports drift", () => {
+    const ws = createFixtureWorkspace();
+    const res = ws.run(["--pnpm-only"], { MOCK_PNPM_FAIL_DIRS: "frontend" });
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("frontend/pnpm-lock.yaml is out of sync with package.json");
+  });
+
+  it("exits 0 when root package.json is nameless and regenerated lockfile only differs in name", () => {
+    const ws = createFixtureWorkspace();
+    const stampedLockfile = `${JSON.stringify(
+      {
+        name: basename(ws.dir),
+        ...DEFAULT_ROOT_LOCKFILE,
+      },
+      null,
+      2,
+    )}\n`;
+
+    const res = ws.run(["--npm-only"], {
+      MOCK_NPM_REGEN_LOCKFILE: stampedLockfile,
     });
 
-    const result = runGate(root, ["--pnpm-only"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain(
-      "backend/pnpm-lock.yaml is out of sync with package.json",
-    );
-  });
-});
-
-describe("scripts/check-lockfile-drift.sh — npm project", () => {
-  it("passes when the root package-lock.json is in sync", () => {
-    const root = makeRoot();
-    seedNpm(root);
-    const result = runGate(root, ["--npm-only"]);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain("<repo root>/package-lock.json in sync");
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("<repo root>/package-lock.json in sync with package.json");
   });
 
-  it("fails when the root package-lock.json has drifted from package.json", () => {
-    const root = makeRoot();
-    seedNpm(root);
-    writeManifest(root, "", { name: "fixture-root", version: "2.0.0" });
+  it("exits 1 when regenerated root package-lock.json has real dependency drift", () => {
+    const ws = createFixtureWorkspace();
+    const driftedLockfile = `${JSON.stringify(
+      {
+        lockfileVersion: 3,
+        requires: true,
+        packages: { "node_modules/jest": { version: "30.3.1" } },
+      },
+      null,
+      2,
+    )}\n`;
 
-    const result = runGate(root, ["--npm-only"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain(
-      "<repo root>/package-lock.json is out of sync with package.json",
-    );
+    const res = ws.run(["--npm-only"], {
+      MOCK_NPM_REGEN_LOCKFILE: driftedLockfile,
+    });
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("<repo root>/package-lock.json is out of sync with package.json");
   });
 
-  it("fails when the root lockfile is missing", () => {
-    const root = makeRoot();
-    writeManifest(root, "", { name: "fixture-root", version: "1.0.0" });
+  it("exits 1 when root package-lock.json is missing or npm install fails", () => {
+    const missingWs = createFixtureWorkspace({ rootLockfile: null });
+    const missingRes = missingWs.run(["--npm-only"]);
+    expect(missingRes.status).toBe(1);
+    expect(missingRes.stderr).toContain("<repo root>/package-lock.json not found");
 
-    const result = runGate(root, ["--npm-only"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain(
-      "<repo root>/package-lock.json not found",
-    );
-  });
-});
-
-describe("scripts/check-lockfile-drift.sh — full gate", () => {
-  it("passes when both pnpm and npm projects are in sync", () => {
-    const root = makeRoot();
-    seedPnpm(root);
-    seedNpm(root);
-
-    const result = runGate(root);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain(
-      "[lockfile-drift] OK — all lockfiles in sync",
-    );
+    const failWs = createFixtureWorkspace();
+    const failRes = failWs.run(["--npm-only"], { MOCK_NPM_FAIL: "1" });
+    expect(failRes.status).toBe(1);
+    expect(failRes.stderr).toContain("'npm install --package-lock-only' failed");
   });
 });

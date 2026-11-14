@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import axios from "axios";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
@@ -61,46 +62,183 @@ function isEvidenceMetadataExpired(createdAt: Date): boolean {
     return Date.now() - createdAt.getTime() > retentionMs;
 }
 
+const BLOCKED_GATEWAY_HOSTNAMES = new Set([
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+]);
+const BLOCKED_GATEWAY_SUFFIXES = [".localhost", ".local", ".internal", ".localdomain"];
+
+function stripIpBracketsAndZone(rawHost: string): string {
+    const trimmed = rawHost.trim().toLowerCase();
+    const unbracketed =
+        trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
+    const zoneIndex = unbracketed.indexOf("%");
+    return zoneIndex === -1 ? unbracketed : unbracketed.slice(0, zoneIndex);
+}
+
+function isPrivateOrInternalIpv4Octets(octets: number[]): boolean {
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return true;
+    }
+    const [a, b, c] = octets;
+    return (
+        a === 0 || // "this" network (0.0.0.0/8)
+        a === 10 || // RFC 1918 private (10.0.0.0/8)
+        (a === 100 && b >= 64 && b <= 127) || // RFC 6598 CGNAT (100.64.0.0/10)
+        a === 127 || // loopback (127.0.0.0/8)
+        (a === 169 && b === 254) || // link-local & cloud metadata (169.254.0.0/16)
+        (a === 172 && b >= 16 && b <= 31) || // RFC 1918 private (172.16.0.0/12)
+        (a === 192 && b === 0 && c === 0) || // IETF protocol assignments (192.0.0.0/24)
+        (a === 192 && b === 168) || // RFC 1918 private (192.168.0.0/16)
+        (a === 198 && (b === 18 || b === 19)) || // benchmarking (198.18.0.0/15)
+        a >= 224 // multicast (224.0.0.0/4) & reserved/broadcast (240.0.0.0/4)
+    );
+}
+
+function parseIpv6Hextets(ip: string): number[] | null {
+    const halves = ip.split("::");
+    if (halves.length > 2) return null;
+
+    const parseSide = (side: string): number[] | null => {
+        if (!side) return [];
+        const out: number[] = [];
+        for (const part of side.split(":")) {
+            if (part.includes(".")) {
+                const octets = part.split(".").map(Number);
+                if (
+                    octets.length !== 4 ||
+                    octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+                ) {
+                    return null;
+                }
+                out.push(octets[0] * 256 + octets[1], octets[2] * 256 + octets[3]);
+                continue;
+            }
+            if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+            out.push(parseInt(part, 16));
+        }
+        return out;
+    };
+
+    const left = parseSide(halves[0]);
+    if (!left) return null;
+    if (halves.length === 1) {
+        return left.length === 8 ? left : null;
+    }
+    const right = parseSide(halves[1]);
+    if (!right) return null;
+    const missing = 8 - left.length - right.length;
+    if (missing < 1) return null;
+    return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function extractIpv4OctetsFromHextets(hi: number, lo: number): number[] {
+    return [Math.floor(hi / 256), hi % 256, Math.floor(lo / 256), lo % 256];
+}
+
 /**
- * Sanitize an uploaded filename before persisting metadata or passing it to logging/IPFS.
- * Strips directory components, control characters, and HTML tag sequences, then constrains
- * the result to inert filename characters [A-Za-z0-9._-].
+ * Return true if an IP literal (IPv4 or IPv6, optionally bracketed) belongs to
+ * loopback, private, link-local, metadata, CGNAT, multicast, or reserved ranges.
  */
-export function sanitizeEvidenceFilename(rawFilename: string, mimeType?: string): string {
-    const fallback = mimeType === "video/webm" ? "evidence.webm" : "evidence.mp4";
-    if (typeof rawFilename !== "string") {
-        return fallback;
+export function isPrivateOrInternalIp(rawIp: string): boolean {
+    const ip = stripIpBracketsAndZone(rawIp);
+    const version = isIP(ip);
+    if (version === 4) {
+        return isPrivateOrInternalIpv4Octets(ip.split(".").map(Number));
+    }
+    if (version !== 6) {
+        return false;
     }
 
-    const withoutControl = Array.from(rawFilename)
-        .filter((ch) => {
-            const code = ch.charCodeAt(0);
-            return code >= 0x20 && code !== 0x7f;
-        })
-        .join("");
+    const h = parseIpv6Hextets(ip);
+    if (!h) return true;
 
-    // Strip HTML tag sequences before basename extraction so closing tags like </script>
-    // or attributes like <svg/onload=...> cannot get split on "/" before removal.
-    let withoutTags = withoutControl;
-    let previous = "";
-    while (withoutTags !== previous) {
-        previous = withoutTags;
-        withoutTags = withoutTags.replace(/<[^>]*>/g, "");
+    const isAllZeroPrefix6 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
+    // Unspecified (::), loopback (::1), or deprecated IPv4-compatible (::/96)
+    if (isAllZeroPrefix6) {
+        if (h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
+        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[6], h[7]));
+    }
+    // IPv4-mapped (::ffff:0:0/96) — Node's URL parser normalizes ::ffff:127.0.0.1 to ::ffff:7f00:1
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[6], h[7]));
+    }
+    // IPv4-translated (::ffff:0:0:0/96)
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
+        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[6], h[7]));
+    }
+    // NAT64 well-known / local-use prefixes (64:ff9b::/96, 64:ff9b:1::/48)
+    if (h[0] === 0x0064 && h[1] === 0xff9b && (h[2] === 1 || (h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0))) {
+        return true;
+    }
+    // Discard-only prefix (0100::/64)
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) {
+        return true;
+    }
+    // 6to4 tunneling (2002::/16) embeds IPv4 in hextets 1..2
+    if (h[0] === 0x2002) {
+        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[1], h[2]));
+    }
+    // Teredo tunneling (2001::/32)
+    if (h[0] === 0x2001 && h[1] === 0x0000) {
+        return true;
+    }
+    // Unique Local Addresses (fc00::/7 — includes AWS IPv6 IMDS fd00:ec2::254)
+    if (h[0] >= 0xfc00 && h[0] <= 0xfdff) {
+        return true;
+    }
+    // Link-local unicast (fe80::/10)
+    if (h[0] >= 0xfe80 && h[0] <= 0xfebf) {
+        return true;
+    }
+    // Multicast (ff00::/8)
+    if (h[0] >= 0xff00) {
+        return true;
     }
 
-    const basename = withoutTags.split(/[\\/]/).pop() ?? "";
-    const sanitized = basename
-        .replace(/[^A-Za-z0-9._-]/g, "_")
-        .replace(/\.{2,}/g, ".")
-        .replace(/_+/g, "_")
-        .replace(/^[._-]+|[._-]+$/g, "")
-        .slice(0, 255);
+    return false;
+}
 
-    if (!sanitized || sanitized === "mp4" || sanitized === "webm") {
-        return fallback;
+/**
+ * Validate that an IPFS gateway base URL uses http/https and targets a non-private,
+ * non-internal host (blocking localhost, cloud metadata, RFC1918/ULA/link-local IPs).
+ */
+export function isSafeIpfsGatewayUrl(gatewayBase: string): boolean {
+    let parsed: URL;
+    try {
+        parsed = new URL(gatewayBase);
+    } catch {
+        return false;
     }
 
-    return sanitized;
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return false;
+    }
+    if (parsed.username !== "" || parsed.password !== "") {
+        return false;
+    }
+
+    const host = stripIpBracketsAndZone(parsed.hostname).replace(/\.+$/, "");
+    if (!host) {
+        return false;
+    }
+    if (isIP(host) !== 0) {
+        return !isPrivateOrInternalIp(host);
+    }
+    if (BLOCKED_GATEWAY_HOSTNAMES.has(host)) {
+        return false;
+    }
+    if (BLOCKED_GATEWAY_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
+        return false;
+    }
+    // Require a FQDN (at least one dot) so single-label internal service names like "redis" or "metadata" fail closed.
+    if (!host.includes(".")) {
+        return false;
+    }
+
+    return true;
 }
 
 type EvidenceDatabase = {
@@ -207,14 +345,13 @@ export class EvidenceService {
             throw new EvidenceValidationError(scan.reason || "Evidence blocked by malware scanner");
         }
 
-        const safeFilename = sanitizeEvidenceFilename(file.originalname, file.mimetype);
-        const cid = await this.ipfs.uploadFile(file.buffer, safeFilename);
+        const cid = await this.ipfs.uploadFile(file.buffer, file.originalname);
 
         const record = await this.prisma.tradeEvidence.create({
             data: {
                 tradeId,
                 cid,
-                filename: safeFilename,
+                filename: file.originalname,
                 mimeType: file.mimetype,
                 uploadedBy: caller,
             },
@@ -251,8 +388,12 @@ export class EvidenceService {
                     responseType: "stream",
                     headers,
                     timeout: timeoutMs,
+                    maxRedirects: 0,
                     validateStatus: (s) => s < 500,
                 });
+                if ([301, 302, 303, 307, 308].includes(response.status)) {
+                    throw new Error(`IPFS gateway redirect blocked (status ${response.status})`);
+                }
                 this.onGatewaySuccess(url);
                 return response;
             } catch (err) {
@@ -314,35 +455,44 @@ export class EvidenceService {
         }
     }
 
+    private static isSafeCid(cid: string): boolean {
+        if (!cid || cid.includes("..") || /[/?#@\\%]/.test(cid)) {
+            return false;
+        }
+        return ![...cid].some((ch) => {
+            const code = ch.charCodeAt(0);
+            return code <= 0x20 || code === 0x7f;
+        });
+    }
+
     private resolveGatewayUrls(cid: string): string[] {
-        if (!/^[a-zA-Z0-9._-]+$/.test(cid) || cid.includes("..")) {
+        if (!EvidenceService.isSafeCid(cid)) {
             throw new ServiceUnavailableError("Invalid IPFS CID");
         }
 
         const gatewayUrls = process.env.IPFS_GATEWAY_URLS ?? env.IPFS_GATEWAY_URLS;
         const allowlist = this.parseGatewayAllowlist();
+        const configuredEntries = gatewayUrls
+            ? gatewayUrls
+                  .split(",")
+                  .map((value) => value.trim())
+                  .filter(Boolean)
+            : [];
         const configured: string[] = [];
 
-        if (gatewayUrls) {
-            for (const value of gatewayUrls.split(",")) {
-                const gateway = value.trim();
-                if (!gateway) continue;
-                const normalized = gateway.replace(/\/$/, "");
-                if (!this.isGatewayAllowed(normalized, allowlist)) {
-                    continue;
-                }
-                configured.push(`${normalized}/${cid}`);
+        for (const gateway of configuredEntries) {
+            const normalized = gateway.replace(/\/$/, "");
+            if (!this.isGatewayAllowed(normalized, allowlist)) {
+                continue;
             }
+            configured.push(`${normalized}/${cid}`);
         }
 
         if (configured.length > 0) {
             return configured;
         }
 
-        // If IPFS_GATEWAY_URLS was explicitly set (non-empty) and every entry was
-        // rejected (e.g., private/internal IP or not allowlisted), fail closed
-        // instead of silently falling back to IPFS_GATEWAY_URL.
-        if (gatewayUrls && gatewayUrls.trim().length > 0) {
+        if (configuredEntries.length > 0) {
             throw new ServiceUnavailableError("No allowed IPFS gateway configured");
         }
 
@@ -365,91 +515,18 @@ export class EvidenceService {
     }
 
     private isGatewayAllowed(gatewayBase: string, allowlist: Set<string>): boolean {
+        if (!isSafeIpfsGatewayUrl(gatewayBase)) {
+            return false;
+        }
+        if (allowlist.size === 0) {
+            return true;
+        }
         try {
-            const parsed = new URL(gatewayBase);
-            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-                return false;
-            }
-            if (parsed.username || parsed.password) {
-                return false;
-            }
-            const host = parsed.hostname.toLowerCase();
-            if (!host || this.isPrivateOrInternalHost(host)) {
-                return false;
-            }
-            if (allowlist.size === 0) return true;
+            const host = stripIpBracketsAndZone(new URL(gatewayBase).hostname).replace(/\.+$/, "");
             return allowlist.has(host);
         } catch {
             return false;
         }
-    }
-
-    private isPrivateOrInternalHost(hostname: string): boolean {
-        const bare = hostname.startsWith("[") && hostname.endsWith("]")
-            ? hostname.slice(1, -1)
-            : hostname;
-        const lower = bare.toLowerCase();
-
-        if (
-            lower === "localhost" ||
-            lower.endsWith(".localhost") ||
-            lower.endsWith(".local") ||
-            lower.endsWith(".internal")
-        ) {
-            return true;
-        }
-
-        // Handle IPv4-mapped IPv6 addresses (dotted or WHATWG-normalized hex, e.g. ::ffff:7f00:1)
-        if (lower.startsWith("::ffff:")) {
-            const mapped = lower.slice("::ffff:".length);
-            if (this.isPrivateOrInternalIpv4(mapped)) {
-                return true;
-            }
-            const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(mapped);
-            if (hexMatch) {
-                const hi = parseInt(hexMatch[1], 16);
-                const lo = parseInt(hexMatch[2], 16);
-                const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-                if (this.isPrivateOrInternalIpv4(ipv4)) {
-                    return true;
-                }
-            }
-        }
-
-        // Loopback, unspecified, link-local (fe80::/10), unique local (fc00::/7)
-        if (
-            lower === "::1" ||
-            lower === "::" ||
-            lower === "0:0:0:0:0:0:0:1" ||
-            lower === "0:0:0:0:0:0:0:0" ||
-            /^fe[89ab][0-9a-f]:/i.test(lower) ||
-            /^f[cd][0-9a-f]{2}:/i.test(lower)
-        ) {
-            return true;
-        }
-
-        return this.isPrivateOrInternalIpv4(lower);
-    }
-
-    private isPrivateOrInternalIpv4(host: string): boolean {
-        const parts = host.split(".");
-        if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) {
-            return false;
-        }
-        const octets = parts.map((p) => Number(p));
-        if (octets.some((o) => o < 0 || o > 255)) {
-            return false;
-        }
-        const [o1, o2] = octets;
-        if (o1 === 0) return true; // 0.0.0.0/8 ("this" network)
-        if (o1 === 10) return true; // 10.0.0.0/8 (RFC1918)
-        if (o1 === 100 && o2 >= 64 && o2 <= 127) return true; // 100.64.0.0/10 (CGNAT)
-        if (o1 === 127) return true; // 127.0.0.0/8 (loopback)
-        if (o1 === 169 && o2 === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
-        if (o1 === 172 && o2 >= 16 && o2 <= 31) return true; // 172.16.0.0/12 (RFC1918)
-        if (o1 === 192 && o2 === 168) return true; // 192.168.0.0/16 (RFC1918)
-        if (o1 >= 224) return true; // multicast / reserved / broadcast
-        return false;
     }
 
     private isGatewayCircuitOpen(url: string): boolean {

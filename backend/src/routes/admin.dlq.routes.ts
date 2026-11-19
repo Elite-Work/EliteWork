@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Response, Router } from 'express';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth.middleware';
@@ -5,7 +6,9 @@ import { adminMiddleware } from '../middleware/admin.middleware';
 import { validateRequest } from '../middleware/validateRequest';
 import { AuthRequest } from '../services/auth.service';
 import { appLogger } from '../middleware/logger';
-import { getDeadLetterQueue } from '../jobs/deadLetter';
+import { createWalletRateLimiter } from '../lib/rateLimit';
+import { RATE_LIMIT_CONFIG } from '../config/rateLimit';
+import { getDeadLetterQueue, type DeadLetterEntry } from '../jobs/deadLetter';
 import {
   webhookQueue,
   notificationQueue,
@@ -28,122 +31,76 @@ const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-/**
- * OpenAPI coverage metadata for the admin DLQ route group.
- *
- * Each entry mirrors a route registered below so that coverage tests can
- * assert every exported endpoint is documented in `backend/src/docs/openapi.yaml`
- * (drift tests only catch documented paths, not undocumented ones).
- */
-export const adminDlqRouteDocs = [
-  {
-    method: 'get',
-    path: '/api/admin/dlq/{queue}',
-    operationId: 'listAdminDlqJobs',
-    summary: 'List dead-lettered jobs for a queue family',
-    tags: ['Admin'],
-    parameters: [
-      { name: 'queue', in: 'path', required: true, schema: { type: 'string' } },
-      { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, default: 1 } },
-      {
-        name: 'limit',
-        in: 'query',
-        required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
-      },
-    ],
-    responses: {
-      '200': {
-        description: 'Dead-letter jobs for the queue',
-        content: {
-          'application/json': {
-            schema: {
-              type: 'object',
-              required: ['queue', 'depth', 'jobs'],
-              properties: {
-                queue: { type: 'string' },
-                depth: { type: 'integer' },
-                jobs: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: { id: { type: 'string' } },
-                    additionalProperties: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      '404': { description: 'Unknown queue' },
-      '500': { description: 'Internal server error' },
-    },
-  },
-  {
-    method: 'get',
-    path: '/api/admin/dlq/{queue}/depth',
-    operationId: 'getAdminDlqDepth',
-    summary: 'Current dead-letter depth, for alerting/dashboards',
-    tags: ['Admin'],
-    parameters: [{ name: 'queue', in: 'path', required: true, schema: { type: 'string' } }],
-    responses: {
-      '200': {
-        description: 'Dead-letter depth for the queue',
-        content: {
-          'application/json': {
-            schema: {
-              type: 'object',
-              required: ['queue', 'depth'],
-              properties: {
-                queue: { type: 'string' },
-                depth: { type: 'integer' },
-              },
-            },
-          },
-        },
-      },
-      '404': { description: 'Unknown queue' },
-      '500': { description: 'Internal server error' },
-    },
-  },
-  {
-    method: 'post',
-    path: '/api/admin/dlq/{queue}/{jobId}/replay',
-    operationId: 'replayAdminDlqJob',
-    summary: 'Re-enqueue a dead-lettered job on its source queue',
-    tags: ['Admin'],
-    parameters: [
-      { name: 'queue', in: 'path', required: true, schema: { type: 'string' } },
-      { name: 'jobId', in: 'path', required: true, schema: { type: 'string' } },
-    ],
-    responses: {
-      '200': {
-        description: 'Job replayed',
-        content: {
-          'application/json': {
-            schema: {
-              type: 'object',
-              required: ['success', 'queue', 'replayedJobId'],
-              properties: {
-                success: { type: 'boolean' },
-                queue: { type: 'string' },
-                replayedJobId: { type: 'string' },
-              },
-            },
-          },
-        },
-      },
-      '404': { description: 'Unknown queue or dead-letter job not found' },
-      '500': { description: 'Internal server error' },
-    },
-  },
-] as const;
+const listSummaryQuerySchema = listQuerySchema.extend({
+  queue: z.string().trim().min(1).default('webhooks'),
+});
+
+export interface DlqEventSummary {
+  eventId: string;
+  queue: string;
+  jobName: string;
+  payloadHash: string;
+  failureReason: string;
+  errorClass: string;
+  retryCount: number;
+  failedAt: string;
+}
+
+export function hashDlqPayload(payload: unknown): string {
+  const serialized = JSON.stringify(payload ?? null);
+  return crypto.createHash('sha256').update(serialized).digest('hex');
+}
+
+function toDlqEventSummary(
+  jobId: string | undefined,
+  queueName: string,
+  entry: DeadLetterEntry,
+): DlqEventSummary {
+  return {
+    eventId: String(jobId ?? ''),
+    queue: entry.originalQueue || queueName,
+    jobName: entry.jobName,
+    payloadHash: hashDlqPayload(entry.data),
+    failureReason: entry.errorMessage,
+    errorClass: entry.errorClass,
+    retryCount: entry.attemptsMade,
+    failedAt: entry.failedAt,
+  };
+}
 
 export function createAdminDlqRouter(): Router {
   const router = Router();
+  const adminRateLimit = createWalletRateLimiter(RATE_LIMIT_CONFIG.admin);
 
-  router.use(authMiddleware, adminMiddleware);
+  router.use(authMiddleware, adminMiddleware, adminRateLimit);
+
+  /** GET /api/admin/dlq — list failed event summaries with error details (defaults to webhooks) */
+  router.get(
+    '/api/admin/dlq',
+    validateRequest({ query: listSummaryQuerySchema }),
+    async (req: AuthRequest, res: Response) => {
+      const { queue: queueName, page, limit } = listSummaryQuerySchema.parse(req.query);
+      if (!QUEUE_REGISTRY[queueName]) {
+        return res.status(404).json({ error: 'Unknown queue' });
+      }
+      try {
+        const dlq = getDeadLetterQueue(queueName);
+        const start = (page - 1) * limit;
+        const jobs = await dlq.getJobs(['waiting', 'delayed', 'active'], start, start + limit - 1);
+        const depth = await dlq.count();
+        res.json({
+          queue: queueName,
+          depth,
+          page,
+          limit,
+          events: jobs.map((job) => toDlqEventSummary(job.id, queueName, job.data)),
+        });
+      } catch (err) {
+        appLogger.error({ err, queueName }, 'Failed to list dead-letter event summaries');
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    },
+  );
 
   /** GET /api/admin/dlq/:queue — list dead-lettered jobs for a queue family */
   router.get(

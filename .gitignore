@@ -3,11 +3,6 @@ node_modules/
 # Any package `dist/` (includes backend TypeScript output)
 dist/
 coverage/
-.env
-.env.staging
-.env.production
-.env.local
-.vscode/
 *.log
 backend/lint-output.txt
 
@@ -26,3 +21,4 @@ backend/reports/
 .kiro/specs/avatar-component/tasks.md
 
 .kiro/
+config.bat

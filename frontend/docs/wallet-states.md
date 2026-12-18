@@ -4,6 +4,9 @@ Freighter is not always "installed + unlocked + right network". Every other
 reality is now an enumerated state with its own actionable UI — no silent
 stalls, no "button does nothing".
 
+For network setup, signing steps and recovery from failed transactions, see the
+[wallet network and signing guide](../../docs/wallet-network-and-signing.md).
+
 ## State machine
 
 `src/lib/wallet/state-machine.ts` is the single source of truth.

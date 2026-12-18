@@ -6,6 +6,8 @@ backend, frontend, and the Soroban escrow contract. Companion docs:
 [migration-rollback-playbook.md](../migration-rollback-playbook.md)
 (migrations in depth - see also [database-migration.md](./database-migration.md)),
 and [contract-deployment-local-network.md](../contract-deployment-local-network.md).
+When a release spans more than one of these pieces, start with the
+[release checklist](./release-checklist.md).
 
 ## Environments
 

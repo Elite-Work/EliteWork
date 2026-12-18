@@ -145,6 +145,12 @@ processing is documented in [docs/event-flow.md](./docs/event-flow.md).
 
 The backend writes `backend/src/docs/openapi.json` from the YAML spec in non-production runs so reviewers can inspect either format.
 
+### Wallet setup and signing
+
+See [Wallet Network Selection and Transaction Signing](./docs/wallet-network-and-signing.md)
+to match the wallet, clients and backend to one Stellar network, and to recover
+from failed signatures or submissions.
+
 ### Contracts setup
 
 1. `cd contracts/amana_escrow`
@@ -253,6 +259,8 @@ Key architectural decisions are documented as ADRs in [`docs/adr/`](./docs/adr):
 
 - [Threat Model](./docs/threat-model.md) — reviewed quarterly and on trigger events; see §8 for cadence/ownership and `docs/threat-model-review-checklist.md` for the reviewer checklist.
 - [Secrets Policy & Rotation](./docs/secrets-policy.md) — secrets inventory (owner, location, max-age), rotation automation, and verification. Rotation reminders are opened automatically by [`.github/workflows/secrets-rotation-reminder.yml`](./.github/workflows/secrets-rotation-reminder.yml).
+- [Evidence-Storage Credential Rotation](./docs/runbooks/evidence-storage-credential-rotation.md) — replace the Pinata credentials without interrupting uploads.
+- [Release Checklist](./docs/runbooks/release-checklist.md) — order, stop points and recovery for releases that span the contract, backend and clients.
 - [PII Encryption at Rest](./docs/pii-encryption.md) — classified PII column inventory, app-layer envelope encryption design, blind-index search, key rotation procedure, and decrypt access logging.
 - [Software Bill of Materials (SBOM)](./docs/sbom.md) — CycloneDX SBOM generated for every release artifact via [`.github/workflows/sbom.yml`](./.github/workflows/sbom.yml), attached to GitHub Releases, with a weekly vulnerability diff scan.
 - [Golden Signals Dashboard](./docs/dashboards.md) — Grafana dashboard stored as code ([`infra/grafana/`](./infra/grafana)) covering API latency/traffic/errors and DB/queue saturation, with deploy annotations wired into staging deploys.
@@ -267,7 +275,8 @@ EziAgric is an open-source project aimed at improving food security and trade ef
 Please read and follow our [Code of Conduct](./CODE_OF_CONDUCT.md). By
 participating in this project you agree to abide by its terms. New contributors
 can follow the [onboarding guide](./docs/onboarding.md) for the complete
-issue-to-merge workflow.
+issue-to-merge workflow. The [glossary](./docs/glossary.md) defines the buyer,
+seller, mediator and cooperative pilot terms used across the project.
 
 1. Fork the Project.
 2. Create a feature branch using the naming convention in

@@ -23,6 +23,37 @@ All three names are still in use, and none of them is a mistake:
 | **EziAgric** | Older docs, issue history, archive notes | The previous brand name; replaced in the [rebrand release note](./releases/2026-10-19-rebrand-eziagric-to-elitework.md). |
 | **Amana** (`amana_escrow`, `amana_*` metrics) | Contract crate, backend identifiers, this docs directory | Legacy internal codename, kept because renaming the crate or metrics would require a deployment/migration. Read it as "the project". |
 
+## Roles in a trade
+
+The table below is a quick reference; this section separates roles that are
+easily confused. A role belongs to a **wallet address**, not to a user account,
+and it is checked separately on-chain and off-chain.
+
+| Role | Can do | Cannot do | How the role is assigned |
+| --- | --- | --- | --- |
+| **Buyer** | Create and fund a trade, confirm delivery, release funds, open a dispute, submit evidence | Change the Loss Ratio after creation, rule on a dispute | Recorded on the trade when it is created |
+| **Seller** | Submit the delivery manifest, open a dispute, submit evidence, receive the payout | Confirm delivery or release the funds | Named by the buyer when the trade is created |
+| **Mediator** | Review evidence and rule on a dispute, alone or by quorum vote | Set the Loss Ratio, or settle a trade that is not disputed | On-chain mediator registry **and** off-chain allowlists (see below) |
+| **Global admin** | Operate the platform through admin endpoints; view any cooperative | Sign for a buyer or seller | `ADMIN_STELLAR_PUBKEYS` on the backend; the contract has its own admin address |
+| **Cooperative member** | Trade as a buyer or seller with their own wallet; view the cooperative's trades | Act on another member's trade | `COOPERATIVE_MEMBERS` |
+| **Cooperative admin** | View the trades of that cooperative's members | Release funds, rule on disputes, or view other cooperatives | `COOPERATIVE_ADMINS` |
+
+A **driver** appears in the delivery manifest but has no wallet role. A
+cooperative is never a party to a trade: the buyer and seller are always
+individual wallets.
+
+## Cooperative pilot terms
+
+| Term | Meaning | Source of truth |
+| --- | --- | --- |
+| **Cooperative pilot** | The limited launch with a small, known set of agricultural cooperatives. It is not general availability. | [Pilot launch runbook](./runbooks/pilot-launch.md) |
+| **Cooperative ID** | The label before the colon in an allowlist entry, such as `kebbi` in `kebbi:G...`. It groups wallets and is not case-sensitive. It is not an on-chain address. | [`cooperativeAccess.ts`](../backend/src/lib/cooperativeAccess.ts) |
+| **Pilot allowlist** | The `COOPERATIVE_MEMBERS` and `COOPERATIVE_ADMINS` environment variables. They are the only source of cooperative access today. | [ADR-006](./adr/ADR-006-cooperative-account-model.md), [ADR-013](./adr/ADR-013-pilot-onboarding.md) |
+| **Pilot registration** | `POST /cooperatives/pilot-register`, which records a cooperative's details and a 90-day trial. The record is held in memory, is lost on restart, and does **not** grant access. | [`cooperative.service.ts`](../backend/src/services/cooperative.service.ts) |
+| **`pilot_program`** | The feature flag that the launch runbook uses to gate the pilot. **Planned:** no application code reads it yet, so changing it does not open or pause anything. | [Pilot launch runbook](./runbooks/pilot-launch.md) |
+| **Bulk import** | Creating several trades from one file. It is the only path that attributes trades to a cooperative in the pilot metrics. | [ADR-008](./adr/ADR-008-bulk-trade-import.md), [ADR-009](./adr/ADR-009-pilot-cohort-metrics.md) |
+| **Pilot gate** | A measured target, such as settlement success rate, that must be met before general availability. | [Pilot launch runbook](./runbooks/pilot-launch.md#metrics-that-gate-pilot--ga) |
+
 ## Terms
 
 | Term | Meaning | Source of truth |
@@ -65,6 +96,68 @@ All three names are still in use, and none of them is a mistake:
 | **Value threshold** | The escrow amount at or above which a dispute requires quorum instead of a single mediator (`DEFAULT_QUORUM_VALUE_THRESHOLD` = 10,000,000,000). Below it, one mediator still decides. | [`docs/mediator-quorum.md`](./mediator-quorum.md) |
 | **Vote window** | `vote_window_secs` (default 7 days), measured from the **first vote** rather than from the dispute's start, after which the fallback unlocks. A dispute nobody has looked at yet therefore cannot quietly age into a fallback. | [`docs/mediator-quorum.md`](./mediator-quorum.md) |
 
+## Applying these roles
+
+Use this when you onboard a pilot cooperative or a mediator, or when someone
+cannot see what they expect.
+
+### Prerequisites
+
+- The public Stellar address (`G...`) of each person. Never ask for a secret key.
+- Access to the backend environment, and permission to restart it. Setup is in
+  the [backend guide](./backend.md).
+- For a mediator, the contract admin wallet, and access to rebuild the web app.
+
+### Steps
+
+1. **Name the role** using [Roles in a trade](#roles-in-a-trade). "Admin" alone is
+   ambiguous: say *global admin*, *cooperative admin* or *contract admin*.
+2. **For a cooperative,** choose one ID and add each wallet as a comma-separated
+   `coop-id:wallet` pair:
+
+   ```env
+   COOPERATIVE_MEMBERS=kebbi:GMEMBER1...,kebbi:GMEMBER2...
+   COOPERATIVE_ADMINS=kebbi:GADMIN...
+   ```
+
+   List an admin under members too if their own trades should appear in the
+   cooperative's list.
+3. **For a mediator,** update all three places:
+   - on-chain, with `POST /admin/contract/mediators` and a signature from the
+     contract admin ([contract maintenance](./api/admin.md#contract-maintenance));
+   - on the backend, in `ADMIN_STELLAR_PUBKEYS`. This also makes the wallet a
+     **global admin**, so add it only with that approval;
+   - on the web, in `NEXT_PUBLIC_MEDIATOR_WALLETS`, which controls who sees the
+     mediator pages. Rebuild the web app afterwards.
+4. **Restart the backend** to load the environment changes.
+5. **Verify** with that person's token. Expect `200` for their own cooperative and
+   `403` for another:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' \
+     -H "Authorization: Bearer $TOKEN" \
+     http://localhost:4000/api/v1/cooperatives/kebbi/trades
+   ```
+
+   For a mediator, call `is_mediator` on the contract
+   ([interface](../contracts/amana_escrow/INTERFACE.md)) and open the mediator
+   disputes page.
+
+### When something looks wrong
+
+| Symptom | Likely cause | Recovery |
+| --- | --- | --- |
+| `401` | Missing or expired token | Connect the wallet and sign in again |
+| `403` on a cooperative's trades | Wallet missing from the allowlist, ID mistyped, or backend not restarted | Correct the pair, restart, and repeat step 5 |
+| Cooperative list is empty | Members are not listed, or have no trades yet | Check `COOPERATIVE_MEMBERS`; an admin entry alone adds no trades |
+| A registered cooperative has no access | Registration does not grant access | Add its wallets to the allowlist |
+| Mediator sees disputes but the ruling fails on-chain | Not in the contract registry, or the trade requires quorum | Register the mediator, or follow the [quorum process](./mediator-quorum.md) |
+| Mediator is registered on-chain but cannot open disputes | Missing from a backend or web allowlist | Update both, restart the backend and rebuild the web app |
+| Wrong wallet was given a role | Address copied incorrectly | Remove it and restart. For a mediator, also call `DELETE /admin/contract/mediators/{address}` |
+
+Removing a cooperative member changes what is visible. It does not cancel their
+trades or move funds.
+
 ## Keeping this glossary accurate
 
 - A term's **Source of truth** is the file that must change when the meaning
@@ -82,3 +175,7 @@ All three names are still in use, and none of them is a mistake:
   entrypoint and its preconditions.
 - [Mediator quorum](./mediator-quorum.md) — the long-form design of the quorum
   terms.
+- [Pilot launch runbook](./runbooks/pilot-launch.md) — how the cooperative pilot
+  is launched, paused and measured.
+- [Wallet network and signing guide](./wallet-network-and-signing.md) — how each
+  role signs its transactions.

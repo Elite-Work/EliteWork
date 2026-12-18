@@ -58,6 +58,11 @@ of the trade.
    via the configured `EvidenceScanner` implementation. A failed or
    unavailable scan blocks the upload.
 
+### Failed uploads
+
+A failed upload is not stored or retried after the request ends. Operators should
+follow the [failed PoD pinning runbook](../runbooks/failed-pod-pinning.md).
+
 ### Idempotency
 
 Supports `Idempotency-Key` header (see [overview.md](./overview.md#idempotency)).

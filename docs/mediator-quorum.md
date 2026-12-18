@@ -1,5 +1,8 @@
 # Mediator quorum for high-value disputes
 
+This page explains the design. For the step-by-step procedure, see the
+[mediator dispute review runbook](./runbooks/mediator-dispute-review.md).
+
 Tracking issue: [#195](https://github.com/EziAgric/EziAgric/issues/195)
 
 ## Why

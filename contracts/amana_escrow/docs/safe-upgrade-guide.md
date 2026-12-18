@@ -277,7 +277,8 @@ These guarantees are validated by `tests/upgrade_tests.rs` on every CI run.
      historical ledger ranges during backfill.
 
 4. **Update ABI compatibility tests** (`backend/src/__tests__/abi.compatibility.test.ts`
-   and `abi.version.gate.test.ts`) to reflect the new contract interface.
+   and `abi.version.gate.test.ts`) to reflect the new contract interface. Follow the
+   [ABI snapshot guide](../../../docs/contract-abi-snapshot-guide.md).
 
 5. **Merge and deploy the backend** changes first. The updated backend must be
    able to handle both the old and new contract behaviour simultaneously during

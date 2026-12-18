@@ -280,7 +280,11 @@ Default max attempts: **5** (configurable via `EVENT_OUTBOX_MAX_ATTEMPTS`).
 
 Events in `DEAD_LETTER` state require manual intervention. The `lastError` field
 contains the error message for debugging. After the root cause is fixed, an operator
-can reset the status to `PENDING` or `RETRYING` to re-attempt processing.
+can reset the status to `PENDING` or `RETRYING`. This is only enough while the
+listener's cursor has not passed the event's ledger; otherwise the event is never
+fetched again. Follow the
+[stale event ingestion runbook](./runbooks/stale-event-ingestion.md) to diagnose
+and reconcile safely.
 
 ---
 

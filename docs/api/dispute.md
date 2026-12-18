@@ -14,6 +14,10 @@ All endpoints are available at the legacy root paths and under the versioned
 
 Responses generally follow the [error envelope](./errors.md) on failure.
 
+These endpoints track status off-chain and never move funds. For the full review
+and settlement procedure, see the
+[mediator dispute review runbook](../runbooks/mediator-dispute-review.md).
+
 ## Mediator Endpoints
 
 ### List disputes (mediator only)

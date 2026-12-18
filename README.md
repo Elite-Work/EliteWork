@@ -259,6 +259,9 @@ Key architectural decisions are documented as ADRs in [`docs/adr/`](./docs/adr):
 - [Alert Routing Policy](./docs/alert-routing-policy.md) — page-vs-ticket severity rubric, runbook linkage enforced in CI, per-alert dedup windows, and the [monthly alert review log](./docs/alert-review-log.md).
 - [Synthetic Probes Policy](./docs/synthetic-probes-policy.md) — hourly staging probe of the core escrow journey (auth → create → deposit → release), with failure alerting and a results dashboard log.
 - [Incident Response](./docs/runbooks/incident-response.md) — severity levels, incident roles, and channel/ticket conventions; see the [postmortem template](./docs/runbooks/postmortem-template.md), the [postmortem archive](./docs/postmortems/README.md), and a worked [tabletop exercise](./docs/runbooks/tabletop-exercise-escrow-drain.md).
+- [Mediator Dispute Review](./docs/runbooks/mediator-dispute-review.md) — reviewing evidence, single-mediator and quorum decisions, and recovering a stuck dispute.
+- [Stale Event Ingestion](./docs/runbooks/stale-event-ingestion.md) — diagnosing a stalled Stellar event listener and reconciling trades with the chain.
+- [Failed PoD Pinning](./docs/runbooks/failed-pod-pinning.md) — recovering proof-of-delivery uploads that could not be pinned to IPFS.
 
 ## 🤝 Contributing
 
@@ -285,6 +288,11 @@ If you are adding or modifying admin routes, see the
 [Admin Route Contribution Guide](./docs/admin-route-contribution-guide.md)
 for architecture details, middleware requirements, testing expectations, and a
 step-by-step example.
+
+### Contract interface changes
+
+If you change a contract function, event or storage key that the backend uses,
+follow the [Contract ABI Snapshot Guide](./docs/contract-abi-snapshot-guide.md).
 
 ## 📄 License
 

@@ -23,7 +23,9 @@ fires for S1–S4 (docs/slo.md).
   (`stellar_transaction_submissions_total`).
 - **S4 (event lag):** inspect `event_listener_processing_lag_seconds`. Rising
   lag means the event listener is stalled or the queue is backed up — check
-  `eventListener.service.ts` poll health and Redis queue depth.
+  `eventListener.service.ts` poll health and Redis queue depth. Lag also rises
+  when the contract is simply quiet; follow
+  [`stale-event-ingestion.md`](./stale-event-ingestion.md) to tell the two apart.
 
 ## Freeze / sprint
 

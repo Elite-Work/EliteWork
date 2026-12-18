@@ -73,7 +73,7 @@ Revoke the exposed credential **before** doing anything else:
 | JWT Secret | Rotate `JWT_SECRET` in all environments and invalidate active sessions |
 | Stellar secret key | Transfer funds immediately; the key is burned |
 | Supabase service role key | Supabase dashboard → API settings → Rotate key |
-| Pinata JWT | Pinata dashboard → API Keys → Revoke |
+| Pinata API key, secret or JWT | Pinata dashboard → API Keys → Revoke (see the [rotation runbook](./runbooks/evidence-storage-credential-rotation.md#emergency-rotation)) |
 | Database password | Cloud console → Rotate credentials |
 
 ### Step 2 — Remove from git history
@@ -187,6 +187,8 @@ This is the canonical inventory of platform secrets, their owners, storage locat
 | `SUPABASE_SERVICE_ROLE_KEY` | Backend team | Supabase dashboard + K8s secret | 90 days | Scheduled + suspected leak |
 | `STAGING_POSTGRES_PASSWORD` / `STAGING_REDIS_PASSWORD` | DevOps | GitHub Actions secrets | 180 days | Scheduled |
 | Stellar signer keys (mediator/treasury automation, if any) | Backend team | Isolated key custody (see §7 Step 1) | 90 days | Scheduled + suspected leak |
+
+Evidence-storage (Pinata) credentials are not tracked by this inventory yet. Rotate them with the [evidence-storage credential runbook](./runbooks/evidence-storage-credential-rotation.md).
 
 ### 8.1 Scheduled reminders
 

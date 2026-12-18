@@ -35,6 +35,11 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     runbookUrl: "docs/runbooks/incident-response.md#severity-levels",
     description: "Primary database is unreachable or the connection pool is exhausted.",
   },
+  db_pool_saturation: {
+    routing: "ticket",
+    runbookUrl: "docs/backend.md#5-observability",
+    description: "An instance's Prisma connection pool is full or queueing queries; requests may soon fail with P2024.",
+  },
   redis_connection_failure: {
     routing: "page",
     runbookUrl: "docs/runbooks/redis-outage-active-settlement.md",

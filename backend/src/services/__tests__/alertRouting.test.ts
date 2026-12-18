@@ -30,6 +30,7 @@ const PAGE_ALERTS: AlertType[] = [
 
 const TICKET_ALERTS: AlertType[] = [
   "cache_unavailable",
+  "db_pool_saturation",
   "reconciliation_drift_warning",
   "stellar_fee_congestion",
   "job_missed_heartbeat",

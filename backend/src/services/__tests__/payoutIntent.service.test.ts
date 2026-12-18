@@ -79,11 +79,12 @@ type MockPrisma = ReturnType<typeof makePrisma>;
 describe("PayoutIntentService", () => {
   let prisma: MockPrisma;
   let service: PayoutIntentService;
+  const rejections = { record: jest.fn().mockResolvedValue(undefined) };
 
   beforeEach(() => {
     jest.clearAllMocks();
     prisma = makePrisma();
-    service = new PayoutIntentService(prisma as unknown as PrismaClient);
+    service = new PayoutIntentService(prisma as unknown as PrismaClient, rejections);
   });
 
   describe("derivePayoutIdempotencyKey", () => {
@@ -280,6 +281,9 @@ describe("PayoutIntentService", () => {
       expect(data.status).toBe("FAILED");
       expect(data.lastError).toHaveLength(2000);
       expect(metrics).toHaveBeenCalledWith("REFUND", "failed");
+      expect(rejections.record).toHaveBeenCalledWith(
+        expect.objectContaining({ tradeId: "trade-1", kind: "REFUND", reasonCode: "PAYOUT_FAILED" }),
+      );
     });
 
     it("propagates errors when the intent does not exist", async () => {
@@ -381,6 +385,13 @@ describe("PayoutIntentService", () => {
       expect(updates.ok).toMatchObject({ status: "CONFIRMED" });
       expect(updates.bad).toEqual({ status: "FAILED", lastError: "Reconciled: transaction failed on-chain" });
       expect(updates).not.toHaveProperty("unknown");
+      // Only the two rejected payouts are logged, each with its own reason.
+      expect(
+        rejections.record.mock.calls.map(([arg]) => [arg.idempotencyKey, arg.reasonCode]),
+      ).toEqual([
+        ["no-hash", "TX_NOT_SUBMITTED"],
+        ["bad", "TX_FAILED_ON_CHAIN"],
+      ]);
       expect(prisma.payoutIntent.findMany.mock.calls[0][0].take).toBe(50);
     });
 

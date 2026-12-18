@@ -238,4 +238,8 @@ See [errors.md](./errors.md) for:
 | `EVIDENCE_SCAN_REQUIRED` | `false` | Fail closed if scanner unavailable |
 | `EVIDENCE_METADATA_RETENTION_DAYS` | `90` | Metadata retention window |
 | `IPFS_GATEWAY_URLS` | (comma-separated) | List of IPFS gateway base URLs for failover |
-| `IPFS_STREAM_TIMEOUT_MS` | `10000` | Per-gateway stream timeout |
+| `IPFS_STREAM_TIMEOUT_MS` | `5000` | Time one gateway gets to respond |
+| `IPFS_STREAM_TOTAL_TIMEOUT_MS` | `15000` | Time all gateways share to respond |
+| `IPFS_STREAM_IDLE_TIMEOUT_MS` | `30000` | Longest wait for the next chunk mid-stream |
+| `IPFS_UPLOAD_TIMEOUT_MS` | `10000` | Time one upload attempt gets |
+| `IPFS_UPLOAD_TOTAL_TIMEOUT_MS` | `30000` | Time an upload gets including retries |

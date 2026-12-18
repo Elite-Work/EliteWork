@@ -14,6 +14,12 @@ import {
   DisputeTradeStatusError,
   DisputeCategoryValidationError,
 } from "../services/trade.service";
+import {
+  SettlementRejectionCode,
+  SettlementRejectionInput,
+  SettlementRejectionService,
+  settlementRejectionService as defaultSettlementRejectionService,
+} from "../services/settlementRejection.service";
 import { AppError, ErrorCode } from "../errors/errorCodes";
 import { getMediatorAllowlist } from "../lib/accessControl";
 import {
@@ -60,6 +66,10 @@ export class TradeController {
   constructor(
     private readonly tradeService: TradeService = new TradeService(),
     private readonly contractService: ContractService = new ContractService(),
+    private readonly settlementRejections: Pick<
+      SettlementRejectionService,
+      "record"
+    > = defaultSettlementRejectionService,
   ) {}
 
   public createTrade = async (
@@ -417,18 +427,39 @@ export class TradeController {
       return;
     }
 
+    // `id` may be the numeric row id; switched to the canonical id once loaded.
+    let tradeId = id;
+    const recordRejection = (
+      reasonCode: SettlementRejectionCode,
+      message: string,
+      details?: SettlementRejectionInput["details"],
+    ) => {
+      // Not awaited: diagnostics must not delay the response.
+      void this.settlementRejections.record({
+        tradeId,
+        kind: "RELEASE",
+        requestedBy: caller,
+        reasonCode,
+        message,
+        details,
+      });
+    };
+
     try {
       const trade = await this.tradeService.getTradeById(id, caller);
       if (!trade) {
         next(new AppError(ErrorCode.TRADE_NOT_FOUND, "Trade not found", 404));
         return;
       }
+      tradeId = trade.tradeId;
 
       if (trade.status !== TradeStatus.DELIVERED) {
+        const message = `Trade must be DELIVERED to release funds (current: ${trade.status})`;
+        recordRejection("INVALID_TRADE_STATUS", message, { currentStatus: trade.status });
         next(
           new AppError(
             ErrorCode.TRADE_INVALID_STATUS,
-            `Trade must be DELIVERED to release funds (current: ${trade.status})`,
+            message,
             400,
             { currentStatus: trade.status },
           ),
@@ -437,13 +468,19 @@ export class TradeController {
       }
 
       if (!isBuyerOrAdmin(trade.buyerAddress, caller)) {
-        next(
-          new AppError(ErrorCode.TRADE_ACCESS_DENIED, "Only the buyer or an admin may release funds", 403),
-        );
+        const message = "Only the buyer or an admin may release funds";
+        recordRejection("CALLER_NOT_AUTHORIZED", message);
+        next(new AppError(ErrorCode.TRADE_ACCESS_DENIED, message, 403));
         return;
       }
 
-      const unsignedXdr = await buildReleaseFundsTx(trade, caller);
+      let unsignedXdr: string;
+      try {
+        unsignedXdr = await buildReleaseFundsTx(trade, caller);
+      } catch (error) {
+        recordRejection("TX_BUILD_FAILED", error instanceof Error ? error.message : String(error));
+        throw error;
+      }
       res.status(200).json({ unsignedXdr });
     } catch (error) {
       if (error instanceof AppError) {
@@ -451,6 +488,7 @@ export class TradeController {
         return;
       }
       if (error instanceof TradeAccessDeniedError) {
+        recordRejection("CALLER_NOT_AUTHORIZED", "Caller is not a party to this trade");
         next(new AppError(ErrorCode.TRADE_ACCESS_DENIED, "Forbidden", 403));
         return;
       }

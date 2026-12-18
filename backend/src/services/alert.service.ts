@@ -5,6 +5,7 @@ import { ALERT_REGISTRY, type AlertRouting } from "../config/alertRegistry";
 
 export type AlertType =
   | "db_connection_failure"
+  | "db_pool_saturation"
   | "redis_connection_failure"
   | "cache_unavailable"
   | "reconciliation_drift_warning"

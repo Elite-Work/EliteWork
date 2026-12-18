@@ -153,7 +153,8 @@ export function createApp(isShuttingDown?: () => boolean): express.Application {
   // Admin trade batch operations: POST /admin/trades/batch/status
   app.use(adminFeatureGate, csrfProtection, createAdminTradeBatchRouter());
 
-  // Admin payout idempotency: POST /api/admin/payouts/reconcile, GET /api/admin/payouts/pending
+  // Admin payout idempotency: POST /api/admin/payouts/reconcile, GET /api/admin/payouts/pending,
+  // GET /api/admin/payouts/rejections
   app.use(adminFeatureGate, csrfProtection, createAdminPayoutsRouter());
 
   // Admin stream management: POST /api/admin/streams/:id/clawback/preview, POST /api/admin/streams/:id/suspend, POST /api/admin/streams/:id/resume

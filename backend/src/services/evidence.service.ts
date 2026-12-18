@@ -1,10 +1,12 @@
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import axios from "axios";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
-import { IPFSService, ServiceUnavailableError } from "./ipfs.service";
+import { EvidenceStorageTimeoutError, IPFSService, ServiceUnavailableError } from "./ipfs.service";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
 import { env, runtimeEnvValue } from "../config/env";
+import { appLogger } from "../middleware/logger";
 
 export class EvidenceAccessDeniedError extends Error {
     status = 403;
@@ -241,6 +243,11 @@ export function isSafeIpfsGatewayUrl(gatewayBase: string): boolean {
     return true;
 }
 
+function isAxiosTimeout(error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code;
+    return code === "ECONNABORTED" || code === "ETIMEDOUT";
+}
+
 type EvidenceDatabase = {
     trade: Pick<PrismaClient["trade"], "findUnique">;
     tradeEvidence: Pick<PrismaClient["tradeEvidence"], "findMany" | "create">;
@@ -375,19 +382,37 @@ export class EvidenceService {
         const headers: Record<string, string> = {};
         if (range) headers["Range"] = range;
 
-        const timeoutMs = env.IPFS_STREAM_TIMEOUT_MS;
+        const timeoutMs = runtimeEnvValue("IPFS_STREAM_TIMEOUT_MS");
+        const totalTimeoutMs = runtimeEnvValue("IPFS_STREAM_TOTAL_TIMEOUT_MS");
+        const startedAt = Date.now();
 
-        let lastError: unknown = null;
+        // The limit the last failure ran into, or null if it was not a timeout.
+        let exceededMs: number | null = null;
         for (const url of urls) {
             if (this.isGatewayCircuitOpen(url)) {
                 continue;
             }
 
+            // Failover shares one budget, so adding gateways cannot add wait time.
+            const remainingMs = totalTimeoutMs - (Date.now() - startedAt);
+            if (remainingMs <= 0) {
+                exceededMs = totalTimeoutMs;
+                break;
+            }
+
+            const attemptTimeoutMs = Math.min(timeoutMs, remainingMs);
+            const attemptStartedAt = Date.now();
+            // axios' own `timeout` does not reliably cover DNS and connect, so a
+            // hard deadline aborts the request until response headers arrive.
+            const controller = new AbortController();
+            const deadline = setTimeout(() => controller.abort(), attemptTimeoutMs);
+
             try {
                 const response = await axios.get(url, {
                     responseType: "stream",
                     headers,
-                    timeout: timeoutMs,
+                    timeout: attemptTimeoutMs,
+                    signal: controller.signal,
                     maxRedirects: 0,
                     validateStatus: (s) => s < 500,
                 });
@@ -395,17 +420,80 @@ export class EvidenceService {
                     throw new Error(`IPFS gateway redirect blocked (status ${response.status})`);
                 }
                 this.onGatewaySuccess(url);
+                response.data = this.withIdleTimeout(response.data, url);
                 return response;
             } catch (err) {
-                lastError = err;
+                const timedOut = controller.signal.aborted || isAxiosTimeout(err);
+                exceededMs = timedOut ? attemptTimeoutMs : null;
                 this.onGatewayFailure(url);
+                appLogger.warn(
+                    {
+                        gateway: new URL(url).hostname,
+                        cid,
+                        timedOut,
+                        timeoutMs: attemptTimeoutMs,
+                        elapsedMs: Date.now() - attemptStartedAt,
+                        error: err instanceof Error ? err.message : String(err),
+                    },
+                    "[EvidenceService] IPFS gateway request failed",
+                );
+            } finally {
+                clearTimeout(deadline);
             }
         }
 
-        if (lastError) {
-            throw new ServiceUnavailableError();
+        if (exceededMs !== null) {
+            throw new EvidenceStorageTimeoutError(
+                "stream_headers",
+                exceededMs,
+                Date.now() - startedAt,
+            );
         }
         throw new ServiceUnavailableError();
+    }
+
+    /**
+     * Fails the body stream when the gateway sends nothing for
+     * `IPFS_STREAM_IDLE_TIMEOUT_MS`.
+     *
+     * The clock only runs while the consumer is waiting for data, so a viewer
+     * who pauses a video (backpressure) is never mistaken for a stalled gateway.
+     */
+    private withIdleTimeout(source: Readable, url: string): Readable {
+        const idleMs = runtimeEnvValue("IPFS_STREAM_IDLE_TIMEOUT_MS");
+        const onStall = () => {
+            this.onGatewayFailure(url);
+            appLogger.warn(
+                { gateway: new URL(url).hostname, timeoutMs: idleMs },
+                "[EvidenceService] IPFS gateway stopped sending data mid-stream",
+            );
+            return new EvidenceStorageTimeoutError("stream_body", idleMs, idleMs);
+        };
+
+        async function* read() {
+            const iterator = source[Symbol.asyncIterator]();
+            while (true) {
+                let timer: NodeJS.Timeout | undefined;
+                const stalled = new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(onStall()), idleMs);
+                });
+                let next: IteratorResult<unknown>;
+                try {
+                    next = await Promise.race([iterator.next(), stalled]);
+                } finally {
+                    clearTimeout(timer);
+                }
+                if (next.done) return;
+                yield next.value;
+            }
+        }
+
+        const guarded = Readable.from(read(), { objectMode: false });
+        // Upstream errors already surface through the iterator; this listener only
+        // stops the teardown below from raising an unhandled 'error' event.
+        source.on("error", () => undefined);
+        guarded.once("close", () => source.destroy());
+        return guarded;
     }
 
     /** Resolve and cache the public gateway URL for a CID. */

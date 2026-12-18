@@ -291,6 +291,84 @@ describe("HealthService", () => {
         });
     });
 
+    describe("database connection pool", () => {
+        const originalUrl = process.env.DATABASE_URL;
+
+        beforeEach(() => {
+            process.env.DATABASE_URL = "postgresql://localhost:5432/test?connection_limit=10";
+            mockPrisma.$queryRaw.mockResolvedValue([{ health_check: 1 }]);
+            mockPrisma.processedEvent.findFirst.mockResolvedValue({
+                ledgerSequence: 12345,
+                processedAt: new Date(),
+            });
+        });
+
+        afterEach(() => {
+            process.env.DATABASE_URL = originalUrl;
+        });
+
+        const withMetrics = (json: () => Promise<any>) =>
+            new HealthService(
+                { ...mockPrisma, $metrics: { json } },
+                mockRedis,
+                mockAlerts as unknown as AlertService,
+            );
+        const gauges = (busy: number, waiting: number) => async () => ({
+            gauges: [
+                { key: "prisma_pool_connections_busy", value: busy },
+                { key: "prisma_client_queries_wait", value: waiting },
+            ],
+        });
+
+        it("stays healthy and reports usage when connections are free", async () => {
+            const result = await withMetrics(gauges(2, 0)).performHealthCheck();
+
+            expect(result.status).toBe("healthy");
+            expect(result.checks.databasePool?.status).toBe("up");
+            expect(result.details.databasePool).toMatchObject({ busy: 2, waiting: 0, limit: 10 });
+            expect(mockAlerts.dispatch).not.toHaveBeenCalled();
+        });
+
+        it("degrades and alerts when queries are waiting for a connection", async () => {
+            const result = await withMetrics(gauges(10, 4)).performHealthCheck();
+
+            expect(result.status).toBe("degraded");
+            expect(result.checks.databasePool).toMatchObject({
+                status: "down",
+                message:
+                    "Database connection pool saturated: 10/10 connections busy, 4 queries waiting",
+            });
+            expect(mockAlerts.dispatch).toHaveBeenCalledWith(
+                "db_pool_saturation",
+                expect.stringContaining("4 queries waiting"),
+                expect.objectContaining({ busy: 10, waiting: 4, limit: 10 }),
+            );
+        });
+
+        it("does not report saturation when metrics cannot be read", async () => {
+            const result = await withMetrics(async () => {
+                throw new Error("metrics disabled");
+            }).performHealthCheck();
+
+            expect(result.status).toBe("healthy");
+            expect(result.checks.databasePool?.message).toContain("metrics disabled");
+            expect(result.details.databasePool).toBeNull();
+        });
+
+        it("does not hang when metrics never resolve", async () => {
+            const result = await withMetrics(() => new Promise(() => undefined)).performHealthCheck();
+
+            expect(result.checks.databasePool?.message).toContain("Pool metrics timeout");
+        });
+
+        it("does not affect readiness", async () => {
+            const result = await withMetrics(gauges(10, 4)).performReadinessCheck();
+
+            expect(result.status).toBe("ready");
+            expect(result.checks).not.toHaveProperty("databasePool");
+        });
+    });
+
     describe("performStartupCheck", () => {
         it("should return ready when database and redis are up", async () => {
             mockPrisma.$queryRaw.mockResolvedValue([{ health_check: 1 }]);

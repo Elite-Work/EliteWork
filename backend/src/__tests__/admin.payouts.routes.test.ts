@@ -39,10 +39,11 @@ const payoutIntents = {
   findByKey: jest.fn(),
 };
 const stellar = { getTransactionStatus: jest.fn() };
+const rejections = { list: jest.fn() };
 
 const app = express();
 app.use(express.json());
-app.use("/", createAdminPayoutsRouter(payoutIntents, stellar));
+app.use("/", createAdminPayoutsRouter(payoutIntents, stellar, rejections));
 
 describe("Admin payout routes", () => {
   const adminAddress = StellarSdk.Keypair.random().publicKey();
@@ -128,6 +129,40 @@ describe("Admin payout routes", () => {
     it("rejects unauthenticated requests", async () => {
       const res = await request(app).get("/api/admin/payouts/pending");
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe("GET /api/admin/payouts/rejections", () => {
+    it("lists rejections matching the filter", async () => {
+      rejections.list.mockResolvedValue([{ id: 1, reasonCode: "MILESTONE_NOT_DUE" }]);
+
+      const res = await request(app)
+        .get("/api/admin/payouts/rejections?tradeId=trade-1&reasonCode=MILESTONE_NOT_DUE&limit=10")
+        .set("Authorization", `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ rejections: [{ id: 1, reasonCode: "MILESTONE_NOT_DUE" }] });
+      expect(rejections.list).toHaveBeenCalledWith({
+        tradeId: "trade-1",
+        reasonCode: "MILESTONE_NOT_DUE",
+        limit: 10,
+      });
+    });
+
+    it.each(["reasonCode=NOT_A_CODE", "limit=0", "limit=201"])("rejects ?%s", async (query) => {
+      const res = await request(app)
+        .get(`/api/admin/payouts/rejections?${query}`)
+        .set("Authorization", `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(400);
+      expect(rejections.list).not.toHaveBeenCalled();
+    });
+
+    it("rejects non-admin requests", async () => {
+      const res = await request(app)
+        .get("/api/admin/payouts/rejections")
+        .set("Authorization", `Bearer ${nonAdminToken}`);
+      expect(res.status).toBe(403);
     });
   });
 });

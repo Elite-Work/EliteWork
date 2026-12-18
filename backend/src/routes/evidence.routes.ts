@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import multer from "multer";
+import { pipeline } from "node:stream";
 import { authMiddleware } from "../middleware/auth.middleware";
 import { AuthRequest } from "../services/auth.service";
 import {
@@ -122,7 +123,13 @@ export function createEvidenceRouter(
 
                 const status = range ? 206 : upstream.status;
                 res.status(status);
-                upstream.data.pipe(res);
+                // pipeline (not pipe) so a mid-stream upstream timeout closes the
+                // response, and a client disconnect releases the gateway socket.
+                pipeline(upstream.data, res, (err) => {
+                    if (err && (err as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") {
+                        appLogger.error({ err, cid }, "[EvidenceRoute] Stream aborted");
+                    }
+                });
             } catch (err) {
                 appLogger.error({ err }, "[EvidenceRoute] Stream error");
                 res.status(502).json({ error: "Failed to stream from IPFS gateway" });

@@ -1,0 +1,118 @@
+# push-notification-rules.yml
+#
+# Recording and alerting rules for push notification delivery latency and
+# provider errors (#852). Consumes metrics emitted by
+# backend/src/lib/metrics.ts:
+#   - push_notification_deliveries_total{provider, outcome, error_class}
+#   - push_notification_delivery_duration_ms_bucket{provider, outcome, le}
+#
+# Privacy invariant: labels are strictly bounded to provider, outcome, and
+# error_class. Participant wallet addresses, device tokens, and notification
+# payloads must never appear in metric labels or alert annotations.
+
+groups:
+  - name: push_notification_sli_recording
+    interval: 30s
+    rules:
+      - record: push:delivery_latency_ms:p95_5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, provider) (rate(push_notification_delivery_duration_ms_bucket[5m]))
+          )
+
+      - record: push:delivery_attempts:increase5m
+        expr: |
+          sum by (provider) (increase(push_notification_deliveries_total[5m]))
+
+      - record: push:provider_error_rate:ratio_rate5m
+        expr: |
+          sum by (provider) (
+            rate(push_notification_deliveries_total{outcome!="delivered"}[5m])
+          )
+          / clamp_min(
+            sum by (provider) (rate(push_notification_deliveries_total[5m])),
+            0.0001
+          )
+
+      - record: push:provider_rate_limit_rate:rate5m
+        expr: |
+          sum by (provider) (
+            rate(push_notification_deliveries_total{outcome="rate_limited"}[5m])
+          )
+
+  - name: push_notification_alerts
+    rules:
+      - alert: PushNotificationLatencyHigh
+        expr: |
+          push:delivery_latency_ms:p95_5m > 5000
+          and push:delivery_attempts:increase5m >= 10
+        for: 10m
+        labels:
+          severity: ticket
+          team: platform-ops
+          owner: backend-oncall
+          component: push_notifications
+          runbook: docs/runbooks/push-notification-delivery.md
+        annotations:
+          summary: "Push notification p95 delivery latency high ({{ $labels.provider }})"
+          description: "Push delivery p95 latency for provider {{ $labels.provider }} is {{ $value | printf \"%.0f\" }}ms (threshold: 5000ms for 10m)."
+
+      - alert: PushNotificationLatencyCritical
+        expr: |
+          push:delivery_latency_ms:p95_5m > 15000
+          and push:delivery_attempts:increase5m >= 10
+        for: 10m
+        labels:
+          severity: page
+          team: platform-ops
+          owner: backend-oncall
+          component: push_notifications
+          runbook: docs/runbooks/push-notification-delivery.md
+        annotations:
+          summary: "Push notification p95 delivery latency critical ({{ $labels.provider }})"
+          description: "Push delivery p95 latency for provider {{ $labels.provider }} is {{ $value | printf \"%.0f\" }}ms (threshold: 15000ms for 10m)."
+
+      - alert: PushNotificationProviderErrorRateHigh
+        expr: |
+          push:provider_error_rate:ratio_rate5m > 0.05
+          and push:delivery_attempts:increase5m >= 10
+        for: 10m
+        labels:
+          severity: ticket
+          team: platform-ops
+          owner: backend-oncall
+          component: push_notifications
+          runbook: docs/runbooks/push-notification-delivery.md
+        annotations:
+          summary: "Push notification provider error rate elevated ({{ $labels.provider }})"
+          description: "Push provider {{ $labels.provider }} error ratio is {{ $value | humanizePercentage }} over 5m (threshold: 5% for 10m)."
+
+      - alert: PushNotificationProviderErrorRateCritical
+        expr: |
+          push:provider_error_rate:ratio_rate5m > 0.20
+          and push:delivery_attempts:increase5m >= 10
+        for: 5m
+        labels:
+          severity: page
+          team: platform-ops
+          owner: backend-oncall
+          component: push_notifications
+          runbook: docs/runbooks/push-notification-delivery.md
+        annotations:
+          summary: "Push notification provider error rate critical ({{ $labels.provider }})"
+          description: "Push provider {{ $labels.provider }} error ratio is {{ $value | humanizePercentage }} over 5m (threshold: 20% for 5m)."
+
+      - alert: PushNotificationProviderRateLimited
+        expr: |
+          push:provider_rate_limit_rate:rate5m > 0.1
+        for: 5m
+        labels:
+          severity: ticket
+          team: platform-ops
+          owner: backend-oncall
+          component: push_notifications
+          runbook: docs/runbooks/push-notification-delivery.md
+        annotations:
+          summary: "Push notification provider rate limiting active ({{ $labels.provider }})"
+          description: "Push provider {{ $labels.provider }} is returning HTTP 429 / rate_limited responses at {{ $value | printf \"%.2f\" }}/s."

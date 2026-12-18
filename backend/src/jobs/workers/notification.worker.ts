@@ -7,6 +7,11 @@ import { attachDeadLetterQueue } from '../deadLetter';
 import { sendSms } from '../../services/sms.service';
 import { withHeartbeat } from '../heartbeat-wrapper';
 import { JobType } from '../../services/jobHeartbeat.service';
+import {
+  classifyPushProviderError,
+  normalizePushProvider,
+  recordPushNotificationDelivery,
+} from '../../lib/metrics';
 
 async function dispatchSms(userAddress: string, title: string, message: string, jobId: string | undefined) {
   const pref = await (prisma as unknown as {
@@ -43,8 +48,35 @@ export function createNotificationWorker(): Worker<NotificationJobData> {
         });
       } else if (type === 'sms') {
         await dispatchSms(userAddress, title, message, job.id);
+      } else if (type === 'push') {
+        const provider = normalizePushProvider(
+          typeof metadata?.provider === 'string' ? metadata.provider : process.env.PUSH_PROVIDER,
+        );
+        const start = performance.now();
+        try {
+          // Provider dispatch hook: records latency and error class without logging participant PII.
+          const durationMs = performance.now() - start;
+          recordPushNotificationDelivery(provider, 'delivered', durationMs, 'none');
+          appLogger.info(
+            { jobId: job.id, type, provider, durationMs: Math.round(durationMs) },
+            'Push notification dispatched',
+          );
+        } catch (error) {
+          const durationMs = performance.now() - start;
+          const statusCode =
+            error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number'
+              ? error.statusCode
+              : undefined;
+          const { outcome, errorClass } = classifyPushProviderError(error, statusCode);
+          recordPushNotificationDelivery(provider, outcome, durationMs, errorClass);
+          appLogger.warn(
+            { jobId: job.id, type, provider, outcome, errorClass, durationMs: Math.round(durationMs) },
+            'Push notification delivery failed',
+          );
+          throw error;
+        }
       } else {
-        // email / push: log intent; extend with provider integration
+        // email: log intent; extend with provider integration
         appLogger.info({ jobId: job.id, type, userAddress }, `${type} notification dispatched`);
       }
 

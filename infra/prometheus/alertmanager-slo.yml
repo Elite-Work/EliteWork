@@ -19,6 +19,16 @@ route:
   group_interval: 5m
   repeat_interval: 4h
   routes:
+    # Group repeated pilot transaction failures by cooperative, operation, and
+    # error_class so bursts collapse into a single actionable notification (#853).
+    - match:
+        alert_group: "pilot_tx_failures"
+      receiver: "pilot-tx-ops"
+      group_by: ["alertname", "cooperative", "operation", "error_class"]
+      group_wait: 45s
+      group_interval: 10m
+      repeat_interval: 2h
+      continue: false
     - match:
         severity: page
       receiver: "slo-page"
@@ -34,6 +44,10 @@ receivers:
   - name: "reliability-dispatch"
     webhook_configs:
       - url: "https://ops.example.com/webhook/alerts"
+  - name: "pilot-tx-ops"
+    webhook_configs:
+      - url: "https://ops.example.com/webhook/pilot-tx-alerts"
+        send_resolved: true
   - name: "slo-page"
     webhook_configs:
       - url: "https://ops.example.com/webhook/slo-page"
@@ -47,3 +61,6 @@ inhibit_rules:
   - source_matchers: ["severity=page"]
     target_matchers: ["severity=ticket"]
     equal: ["slo"]
+  - source_matchers: ["alert_group=pilot_tx_failures", "severity=page"]
+    target_matchers: ["alert_group=pilot_tx_failures", "severity=ticket"]
+    equal: ["alert_group", "cooperative", "operation"]

@@ -1,0 +1,61 @@
+# pilot-tx-failure-rules.yml
+#
+# Recording and alerting rules for repeated pilot transaction failures (#853).
+# Routed through the `pilot_tx_failures` Alertmanager group in
+# infra/prometheus/alertmanager-slo.yml so repeated failures for the same
+# (cooperative, operation, error_class) collapse into a single grouped alert.
+#
+# Privacy invariant: never include participant wallet addresses, trade IDs,
+# emails, phone numbers, or user identifiers in metric labels or annotations.
+
+groups:
+  - name: pilot_tx_failure_recording
+    interval: 30s
+    rules:
+      - record: pilot:tx_failures:increase5m
+        expr: |
+          sum by (cooperative, operation, error_class) (
+            increase(stellar_transaction_submissions_total{outcome!="success"}[5m])
+          )
+
+      - record: pilot:tx_failure_rate:ratio_rate15m
+        expr: |
+          sum by (cooperative, operation) (
+            rate(stellar_transaction_submissions_total{outcome!="success"}[15m])
+          )
+          / clamp_min(
+            sum by (cooperative, operation) (rate(stellar_transaction_submissions_total[15m])),
+            0.0001
+          )
+
+  - name: pilot_tx_failure_alerts
+    rules:
+      - alert: PilotTransactionRepeatedFailuresWarning
+        expr: pilot:tx_failures:increase5m >= 3
+        for: 2m
+        labels:
+          severity: ticket
+          alert_group: pilot_tx_failures
+          team: pilot-ops
+          owner: backend-oncall
+          component: pilot_transactions
+          runbook: docs/alert-routing-policy.md#pilot-transaction-failure-grouping
+        annotations:
+          summary: "Repeated pilot transaction failures ({{ $labels.cooperative }} / {{ $labels.operation }})"
+          description: "Operation {{ $labels.operation }} for cooperative {{ $labels.cooperative }} failed {{ $value | printf \"%.0f\" }} times in 5m (error_class={{ $labels.error_class }}, threshold: >= 3)."
+
+      - alert: PilotTransactionRepeatedFailuresCritical
+        expr: |
+          pilot:tx_failures:increase5m >= 10
+          or pilot:tx_failure_rate:ratio_rate15m >= 0.15
+        for: 3m
+        labels:
+          severity: page
+          alert_group: pilot_tx_failures
+          team: pilot-ops
+          owner: backend-oncall
+          component: pilot_transactions
+          runbook: docs/alert-routing-policy.md#pilot-transaction-failure-grouping
+        annotations:
+          summary: "Critical repeated pilot transaction failures ({{ $labels.cooperative }} / {{ $labels.operation }})"
+          description: "Pilot transaction failures crossed the critical threshold (>= 10 in 5m or >= 15% over 15m) for cooperative {{ $labels.cooperative }} / {{ $labels.operation }}."

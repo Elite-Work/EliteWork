@@ -703,3 +703,159 @@ export function recordBulkImport(outcome: BulkImportOutcome, count: number): voi
   }
   getBulkImportCounter().add(count, { outcome });
 }
+
+// ---------------------------------------------------------------------------
+// Push notification delivery latency & provider error metrics (#852)
+//
+// Strictly low-cardinality, PII-free labels only (`provider`, `outcome`,
+// `error_class`). Never attach userAddress, device push token, or message
+// content to metric attributes.
+// ---------------------------------------------------------------------------
+
+export type PushNotificationProvider = "expo" | "fcm" | "apns" | "unknown";
+
+export type PushNotificationOutcome =
+  | "delivered"
+  | "provider_error"
+  | "rate_limited"
+  | "timeout"
+  | "invalid_token"
+  | "network_error";
+
+export type PushNotificationErrorClass =
+  | "none"
+  | "4xx"
+  | "5xx"
+  | "rate_limited"
+  | "timeout"
+  | "invalid_token"
+  | "network_error";
+
+export interface PushMetricsRecorder {
+  recordPushNotificationDelivery(
+    provider: PushNotificationProvider,
+    outcome: PushNotificationOutcome,
+    durationMs: number,
+    errorClass: PushNotificationErrorClass,
+  ): void;
+}
+
+const ALLOWED_PUSH_PROVIDERS: ReadonlySet<string> = new Set(["expo", "fcm", "apns", "unknown"]);
+
+let customPushRecorder: PushMetricsRecorder | null = null;
+let pushDeliveriesCounter: Counter | undefined;
+let pushDeliveryDurationHistogram: Histogram | undefined;
+
+export function __setPushMetricsRecorderForTests(recorder: PushMetricsRecorder | null): void {
+  customPushRecorder = recorder;
+}
+
+export function __resetPushMetricsForTests(): void {
+  customPushRecorder = null;
+  pushDeliveriesCounter = undefined;
+  pushDeliveryDurationHistogram = undefined;
+}
+
+function getPushDeliveriesCounter(): Counter {
+  if (!pushDeliveriesCounter) {
+    pushDeliveriesCounter = getMeter().createCounter("push_notification_deliveries_total", {
+      description:
+        "Push notification delivery attempts labelled by provider, outcome, and error_class.",
+    });
+  }
+  return pushDeliveriesCounter;
+}
+
+function getPushDeliveryDurationHistogram(): Histogram {
+  if (!pushDeliveryDurationHistogram) {
+    pushDeliveryDurationHistogram = getMeter().createHistogram(
+      "push_notification_delivery_duration_ms",
+      {
+        description: "Push notification provider delivery latency in milliseconds.",
+        unit: "ms",
+        advice: {
+          explicitBucketBoundaries: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000],
+        },
+      },
+    );
+  }
+  return pushDeliveryDurationHistogram;
+}
+
+/** Normalize an arbitrary provider label to a bounded, low-cardinality enum. */
+export function normalizePushProvider(provider?: string): PushNotificationProvider {
+  const normalized = (provider ?? "unknown").trim().toLowerCase();
+  if (ALLOWED_PUSH_PROVIDERS.has(normalized)) {
+    return normalized as PushNotificationProvider;
+  }
+  return "unknown";
+}
+
+/**
+ * Classify a push provider failure into a bounded outcome + error class without
+ * exposing raw provider payloads, device tokens, or participant identifiers.
+ */
+export function classifyPushProviderError(
+  error: unknown,
+  statusCode?: number,
+): { outcome: PushNotificationOutcome; errorClass: PushNotificationErrorClass } {
+  if (statusCode === 429) {
+    return { outcome: "rate_limited", errorClass: "rate_limited" };
+  }
+  if (statusCode !== undefined && statusCode >= 500) {
+    return { outcome: "provider_error", errorClass: "5xx" };
+  }
+  if (statusCode !== undefined && statusCode >= 400) {
+    const msg = error instanceof Error ? error.message : String(error ?? "");
+    if (/device\s*not\s*registered|invalid\s*token|unregistered/i.test(msg)) {
+      return { outcome: "invalid_token", errorClass: "invalid_token" };
+    }
+    return { outcome: "provider_error", errorClass: "4xx" };
+  }
+
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (/timeout|timed out|abort/i.test(message)) {
+    return { outcome: "timeout", errorClass: "timeout" };
+  }
+  if (/rate\s*limit|too\s*many\s*requests|429/i.test(message)) {
+    return { outcome: "rate_limited", errorClass: "rate_limited" };
+  }
+  if (/device\s*not\s*registered|invalid\s*token|unregistered/i.test(message)) {
+    return { outcome: "invalid_token", errorClass: "invalid_token" };
+  }
+  return { outcome: "network_error", errorClass: "network_error" };
+}
+
+/**
+ * Record one push notification delivery attempt and its end-to-end provider
+ * latency. Negative or non-finite durations are clamped to 0.
+ */
+export function recordPushNotificationDelivery(
+  provider: string | undefined,
+  outcome: PushNotificationOutcome,
+  durationMs: number,
+  errorClass: PushNotificationErrorClass = outcome === "delivered" ? "none" : "network_error",
+): void {
+  const safeProvider = normalizePushProvider(provider);
+  const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+
+  if (customPushRecorder) {
+    customPushRecorder.recordPushNotificationDelivery(
+      safeProvider,
+      outcome,
+      safeDurationMs,
+      errorClass,
+    );
+    return;
+  }
+
+  getPushDeliveriesCounter().add(1, {
+    provider: safeProvider,
+    outcome,
+    error_class: errorClass,
+  });
+  getPushDeliveryDurationHistogram().record(safeDurationMs, {
+    provider: safeProvider,
+    outcome,
+  });
+}

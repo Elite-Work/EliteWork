@@ -1,0 +1,69 @@
+# backup-retention-rules.yml
+#
+# Alerting rules verifying backup freshness and retention compliance against
+# evidence and trade-record policies (docs/backup-retention-policy.md).
+#
+# Privacy: emits only backup tier names and aggregate counts — never credentials
+# or participant PII.
+
+groups:
+  - name: backup_retention_alerts
+    rules:
+      - alert: BackupDailyStale
+        expr: |
+          (time() - amana_backup_last_success_timestamp_seconds{tier="daily"}) > 93600
+        for: 15m
+        labels:
+          severity: page
+          owner: platform-db-oncall
+          runbook: docs/backup-retention-policy.md
+        annotations:
+          summary: "Daily database backup is stale (> 26h)"
+          description: >-
+            No successful daily GPG-encrypted backup has completed in over 26
+            hours. Check db-backup-daily CronJob logs and follow
+            docs/backup-retention-policy.md.
+
+      - alert: BackupWeeklyStale
+        expr: |
+          (time() - amana_backup_last_success_timestamp_seconds{tier="weekly"}) > 691200
+        for: 30m
+        labels:
+          severity: ticket
+          owner: platform-db-oncall
+          runbook: docs/backup-retention-policy.md
+        annotations:
+          summary: "Weekly database backup is stale (> 8d)"
+          description: >-
+            No successful weekly backup has completed in over 8 days. Inspect
+            db-backup-weekly CronJob and S3 upload permissions.
+
+      - alert: BackupMonthlyStale
+        expr: |
+          (time() - amana_backup_last_success_timestamp_seconds{tier="monthly"}) > 2764800
+        for: 1h
+        labels:
+          severity: ticket
+          owner: platform-db-oncall
+          runbook: docs/backup-retention-policy.md
+        annotations:
+          summary: "Monthly database backup is stale (> 32d)"
+          description: >-
+            No successful monthly backup has completed in over 32 days,
+            putting 12-month trade-record audit coverage at risk.
+
+      - alert: BackupRetentionBelowPolicy
+        expr: |
+          amana_backup_retained_count{tier="daily"} < 7
+            or amana_backup_retained_count{tier="weekly"} < 4
+            or amana_backup_retained_count{tier="monthly"} < 12
+        for: 1h
+        labels:
+          severity: ticket
+          owner: platform-db-oncall
+          runbook: docs/backup-retention-policy.md
+        annotations:
+          summary: "Retained backup count fell below policy minimum"
+          description: >-
+            Backup tier {{ $labels.tier }} has {{ $value }} retained archives,
+            below the policy minimum in docs/backup-retention-policy.md.

@@ -106,7 +106,8 @@ owners. Preserve evidence and timestamps. If the extent of loss is uncertain,
 stop risky writes and escalate; do not manually replay or delete transactions
 until an owner approves a reconciliation plan. If point-in-time comparison is
 needed, restore a separate cluster for analysis rather than overwriting the
-production cluster.
+production cluster. For missing or stale off-chain trade records after failover,
+follow the [Soroban trade-mirror restoration runbook](./restore-trade-mirrors-soroban.md).
 
 ## 5. Stand down and follow up
 

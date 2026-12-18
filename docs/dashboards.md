@@ -44,6 +44,7 @@ Prometheus test setup, and the review checklist.
 | Stellar transaction error rate | Errors | `stellar_transaction_submissions_total` (`backend/src/lib/metrics.ts`) |
 | Soroban RPC health | Errors/Latency | `soroban_rpc_health_checks_total`, `soroban_rpc_health_check_duration_ms` |
 | Database saturation | Saturation | `pg_stat_activity_count` / `pg_settings_max_connections` |
+| Database replication lag vs. trade-write volume | Latency / Saturation | `db:replication_lag_seconds:max`, `db:trade_write_rate:rate5m`, `db:replication_lag_per_trade_write:ratio5m` (`infra/prometheus/db-replication-lag-rules.yml`, `backend/src/lib/metrics.ts`) |
 | Job queue depth | Saturation | `redis_key_length_total{key=~"bull:.*:wait"}` |
 | Stellar RPC call duration p95 by method | Latency | `stellar_rpc_duration_ms` |
 | **SLO error budget consumed (28d)** | SLO | `slo:<id>:error_budget_consumed:ratio28d` |

@@ -137,3 +137,22 @@ have `POST /trades/:id/release` return an error) and confirm:
 
 Revert the intentional break immediately after and confirm the next
 scheduled run goes green.
+
+## 8. Evidence Retrieval and Mediator Review Probe
+
+`backend/scripts/evidence-mediator-synthetic-probe.ts` continuously verifies the
+dispute mediation and IPFS evidence retrieval path in staging on the same hourly
+cadence (job `evidence-mediator-probe` in
+[`.github/workflows/synthetic-probes.yml`](../.github/workflows/synthetic-probes.yml)):
+
+1. **Auth (`infra`)** — mediator challenge/verify (`POST /auth/challenge`, `POST /auth/verify`) using dedicated secret `SYNTHETIC_PROBE_MEDIATOR_SECRET`.
+2. **Mediator queue (`app`)** — `GET /disputes?status=OPEN&limit=10` (threshold: `<= 2000ms`).
+3. **Evidence listing (`app`)** — `GET /trades/:id/evidence` (threshold: `<= 2000ms`), verifying non-empty evidence metadata with a valid CID.
+4. **IPFS range streaming (`infra`)** — `GET /evidence/:cid/stream` with `Range: bytes=0-1023` (threshold: `<= 5000ms`), verifying HTTP `200`/`206` and `accept-ranges: bytes`.
+5. **Optional transition check (`app`)** — when `SYNTHETIC_PROBE_MUTATE_TRANSITION=true`, submits an idempotent `POST /disputes/:id/transition` (`UNDER_REVIEW`).
+
+### Ownership, Alerts, and Privacy
+
+- **Primary Owner**: Platform / Backend On-Call; **Secondary Owner**: Dispute & Evidence Service Lead.
+- **Alerting**: Dispatches `evidence_mediator_probe_failure` (`routing: "page"`, 15-minute dedupe window in `backend/src/config/alertRegistry.ts`).
+- **Privacy**: The probe scrubs wallet addresses, secrets, emails, and bearer tokens before writing `evidence-mediator-probe-results.jsonl` or sending webhook alerts, and never logs raw evidence bytes.

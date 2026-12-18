@@ -703,3 +703,99 @@ export function recordBulkImport(outcome: BulkImportOutcome, count: number): voi
   }
   getBulkImportCounter().add(count, { outcome });
 }
+
+// ---------------------------------------------------------------------------
+// Database replication lag vs. trade-write volume metrics (#849)
+//
+// Low-cardinality infrastructure signals only (`replica_role`). Never attach
+// participant wallet addresses, trade IDs, or user identifiers to these series.
+// ---------------------------------------------------------------------------
+
+export type DbReplicaRole = "reader" | "standby";
+
+export interface DbReplicationMetricsRecorder {
+  recordDbReplicationLag(
+    replicaRole: DbReplicaRole,
+    lagSeconds: number,
+    tradeWriteRatePerSec: number,
+  ): void;
+}
+
+let customDbReplicationRecorder: DbReplicationMetricsRecorder | null = null;
+let dbReplicationLagHistogram: Histogram | undefined;
+let dbTradeWriteRateHistogram: Histogram | undefined;
+
+export function __setDbReplicationRecorderForTests(
+  recorder: DbReplicationMetricsRecorder | null,
+): void {
+  customDbReplicationRecorder = recorder;
+}
+
+export function __resetDbReplicationMetricsForTests(): void {
+  customDbReplicationRecorder = null;
+  dbReplicationLagHistogram = undefined;
+  dbTradeWriteRateHistogram = undefined;
+}
+
+function getDbReplicationLagHistogram(): Histogram {
+  if (!dbReplicationLagHistogram) {
+    dbReplicationLagHistogram = getMeter().createHistogram(
+      "db_replication_lag_seconds",
+      {
+        description:
+          "Observed PostgreSQL/Aurora replica replay lag in seconds, labelled by replica_role.",
+        unit: "seconds",
+        advice: {
+          explicitBucketBoundaries: [0.1, 0.5, 1, 2, 5, 15, 30, 60, 120],
+        },
+      },
+    );
+  }
+  return dbReplicationLagHistogram;
+}
+
+function getDbTradeWriteRateHistogram(): Histogram {
+  if (!dbTradeWriteRateHistogram) {
+    dbTradeWriteRateHistogram = getMeter().createHistogram(
+      "db_trade_write_rate_per_second",
+      {
+        description:
+          "Observed trade-write rate per second sampled alongside replication lag.",
+        unit: "1/s",
+        advice: {
+          explicitBucketBoundaries: [0.1, 0.5, 1, 2, 5, 10, 25, 50, 100],
+        },
+      },
+    );
+  }
+  return dbTradeWriteRateHistogram;
+}
+
+/**
+ * Record a replication lag sample paired with concurrent trade-write volume.
+ * Negative or non-finite readings are clamped to 0 so dashboards and alerts
+ * never ingest NaN or negative lag values.
+ */
+export function recordDbReplicationLag(
+  replicaRole: DbReplicaRole,
+  lagSeconds: number,
+  tradeWriteRatePerSec: number,
+): void {
+  const safeLag = Number.isFinite(lagSeconds) && lagSeconds > 0 ? lagSeconds : 0;
+  const safeRate =
+    Number.isFinite(tradeWriteRatePerSec) && tradeWriteRatePerSec > 0
+      ? tradeWriteRatePerSec
+      : 0;
+
+  if (customDbReplicationRecorder) {
+    customDbReplicationRecorder.recordDbReplicationLag(
+      replicaRole,
+      safeLag,
+      safeRate,
+    );
+    return;
+  }
+
+  getDbReplicationLagHistogram().record(safeLag, { replica_role: replicaRole });
+  getDbTradeWriteRateHistogram().record(safeRate, { replica_role: replicaRole });
+}

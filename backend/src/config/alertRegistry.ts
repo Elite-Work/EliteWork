@@ -107,6 +107,13 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     // every subsequent run while the same underlying break is being fixed.
     dedupeWindowMs: 15 * 60_000,
   },
+  evidence_mediator_probe_failure: {
+    routing: "page",
+    runbookUrl: "docs/synthetic-probes-policy.md#evidence-retrieval-and-mediator-review-probe",
+    description:
+      "The scheduled evidence retrieval and mediator review synthetic probe failed (dispute queue, evidence metadata, or IPFS range stream).",
+    dedupeWindowMs: 15 * 60_000,
+  },
   pii_log_leak_detected: {
     routing: "ticket",
     runbookUrl: "docs/pii-log-scanning.md#responding-to-a-scanner-alert",

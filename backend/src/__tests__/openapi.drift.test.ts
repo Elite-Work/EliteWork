@@ -129,6 +129,9 @@ const IMPLEMENTED_ROUTES = [
   "/disputes/{id}/transition",
   "/api/cooperatives/pilot-register",
   "/api/cooperatives/{id}/trades",
+  "/webhooks",
+  "/webhooks/{id}",
+  "/webhooks/inbound/{provider}",
 ];
 
 describe("OpenAPI drift detection", () => {

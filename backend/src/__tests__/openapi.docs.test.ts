@@ -73,6 +73,9 @@ describe("OpenAPI documentation coverage", () => {
     "/stellar/assets/{code}": ["get"],
     "/stellar/fees": ["get"],
     "/stellar/tx/{hash}/status": ["get"],
+    "/webhooks": ["get", "post"],
+    "/webhooks/{id}": ["delete"],
+    "/webhooks/inbound/{provider}": ["post"],
   };
 
   const protectedOperations = [

@@ -148,4 +148,84 @@ describe('AdminStreamScreen', () => {
       expect(getByText(/clawback events/i)).toBeTruthy();
     });
   });
+
+  it('renders a short actorAddress unchanged when it is 12 characters or fewer', async () => {
+    const shortAddress = 'GABC12345678'; // exactly 12 chars
+    mockResolvedAudit([
+      {
+        id: 3,
+        action: 'TRADE_RELEASED',
+        actorAddress: shortAddress,
+        targetReference: null,
+        note: null,
+        createdAt: '2026-07-03T10:00:00.000Z',
+      },
+    ]);
+
+    const { getByText } = render(<AdminStreamScreen />);
+
+    await waitFor(() => {
+      // Short addresses are shown as-is (no truncation)
+      expect(getByText(shortAddress)).toBeTruthy();
+    });
+  });
+
+  it('omits the targetReference row when targetReference is null', async () => {
+    mockResolvedAudit([
+      {
+        id: 2,
+        action: 'TRADE_RELEASED',
+        actorAddress: 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0987654321ABCDEF',
+        targetReference: null,
+        note: null,
+        createdAt: '2026-07-02T14:30:00.000Z',
+      },
+    ]);
+
+    const { queryByText } = render(<AdminStreamScreen />);
+
+    await waitFor(() => {
+      expect(queryByText(/^ref:/)).toBeNull();
+    });
+  });
+
+  it('omits the note row when note is null', async () => {
+    mockResolvedAudit([
+      {
+        id: 2,
+        action: 'TRADE_RELEASED',
+        actorAddress: 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0987654321ABCDEF',
+        targetReference: null,
+        note: null,
+        createdAt: '2026-07-02T14:30:00.000Z',
+      },
+    ]);
+
+    const { queryByText } = render(<AdminStreamScreen />);
+
+    await waitFor(() => {
+      // No note row should appear
+      expect(queryByText('Initiated by admin due to fraud report')).toBeNull();
+    });
+  });
+
+  it('renders a formatted date for each audit record', async () => {
+    mockResolvedAudit([
+      {
+        id: 1,
+        action: 'CLAWBACK_INITIATED',
+        actorAddress: 'GCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGH',
+        targetReference: null,
+        note: null,
+        createdAt: '2026-07-01T09:00:00.000Z',
+      },
+    ]);
+
+    const { getByText } = render(<AdminStreamScreen />);
+
+    await waitFor(() => {
+      // en-GB locale: "01 Jul 2026"
+      expect(getByText('01 Jul 2026')).toBeTruthy();
+    });
+  });
 });

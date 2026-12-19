@@ -263,6 +263,10 @@ Key architectural decisions are documented as ADRs in [`docs/adr/`](./docs/adr):
 - [Mediator Dispute Review](./docs/runbooks/mediator-dispute-review.md) — reviewing evidence, single-mediator and quorum decisions, and recovering a stuck dispute.
 - [Stale Event Ingestion](./docs/runbooks/stale-event-ingestion.md) — diagnosing a stalled Stellar event listener and reconciling trades with the chain.
 - [Failed PoD Pinning](./docs/runbooks/failed-pod-pinning.md) — recovering proof-of-delivery uploads that could not be pinned to IPFS.
+- [API Versioning & Deprecation Guarantees](./docs/api-versioning.md) — `/api/v1` vs. legacy alias headers, web/mobile client contracts, and version transition rules.
+- [Wallet Recovery Guide](./docs/wallet-recovery-guide.md) — recovering access after a lost device, session compromise, mobile biometric/PIN lockout, or lost Stellar key.
+- [Cooperative Roles & API Permissions](./docs/cooperative-roles-and-permissions.md) — cooperative role tiers, onboarding/invitation lifecycle, and endpoint permission matrix.
+- [Resuming Trade Creation](./docs/resuming-trade-creation.md) — recovering interrupted web and mobile trade creation drafts after a browser or app restart without duplicate trades.
 
 ## 🤝 Contributing
 

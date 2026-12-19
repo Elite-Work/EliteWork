@@ -2,7 +2,8 @@
 
 Who may do what during the cooperative pilot, how to grant and remove that
 access, and how to diagnose a refused request. Use it together with the
-[pilot launch runbook](./runbooks/pilot-launch.md) and
+[pilot launch runbook](./runbooks/pilot-launch.md),
+[cooperative roles and permissions](./cooperative-roles-and-permissions.md), and
 [admin operations](./admin-operations.md).
 
 ## The rule

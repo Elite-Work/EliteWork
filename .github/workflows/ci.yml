@@ -67,6 +67,7 @@ jobs:
             frontend:
               - 'frontend/**'
               - 'frontend/pnpm-lock.yaml'
+              - 'scripts/check-frontend-forms-a11y.mjs'
             frontend_visual:
               - 'frontend/src/**'
               - 'frontend/public/**'
@@ -243,6 +244,10 @@ jobs:
               process.exit(1);
             }
           "
+
+      - name: Verify key frontend forms a11y coverage
+        if: needs.changes.outputs.frontend == 'true'
+        run: node ../scripts/check-frontend-forms-a11y.mjs
 
       - name: A11y axe audit (blocking)
         if: needs.changes.outputs.frontend == 'true'

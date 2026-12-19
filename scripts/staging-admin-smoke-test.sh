@@ -16,6 +16,8 @@ set -euo pipefail
 STAGING_URL="${STAGING_URL:-${BACKEND_URL:-http://localhost:4000}}"
 PASS=0
 FAIL=0
+HEALTH_TMP=$(mktemp)
+trap 'rm -f "$HEALTH_TMP"' EXIT
 
 notify_failure() {
   local check_name="$1"
@@ -37,9 +39,9 @@ echo "Target Base URL: $STAGING_URL"
 # Test 1: Admin route health / signing key health check
 echo ""
 echo "[1/4] Checking admin route health endpoint (/health)..."
-HEALTH_HTTP_CODE=$(curl -s -o /tmp/admin_smoke_health.json -w "%{http_code}" "$STAGING_URL/health" || echo "000")
+HEALTH_HTTP_CODE=$(curl -s -o "$HEALTH_TMP" -w "%{http_code}" "$STAGING_URL/health" || echo "000")
 if [[ "$HEALTH_HTTP_CODE" == "200" ]]; then
-  if grep -q "Admin signing key valid" /tmp/admin_smoke_health.json 2>/dev/null || grep -q '"status":"degraded"' /tmp/admin_smoke_health.json 2>/dev/null || grep -q '"status":"healthy"' /tmp/admin_smoke_health.json 2>/dev/null; then
+  if grep -q "Admin signing key valid" "$HEALTH_TMP" 2>/dev/null || grep -q '"status":"degraded"' "$HEALTH_TMP" 2>/dev/null || grep -q '"status":"healthy"' "$HEALTH_TMP" 2>/dev/null; then
     echo "  ✓ Health endpoint responded HTTP 200 with active admin status"
     ((PASS++)) || true
   else

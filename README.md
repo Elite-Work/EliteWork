@@ -263,6 +263,7 @@ Key architectural decisions are documented as ADRs in [`docs/adr/`](./docs/adr):
 - [Mediator Dispute Review](./docs/runbooks/mediator-dispute-review.md) — reviewing evidence, single-mediator and quorum decisions, and recovering a stuck dispute.
 - [Stale Event Ingestion](./docs/runbooks/stale-event-ingestion.md) — diagnosing a stalled Stellar event listener and reconciling trades with the chain.
 - [Failed PoD Pinning](./docs/runbooks/failed-pod-pinning.md) — recovering proof-of-delivery uploads that could not be pinned to IPFS.
+- [Path-Payment Quote Expiry & Slippage](./docs/path-payment-quote-expiry-and-slippage.md) — quote cache TTL rules, `BigInt` slippage bounds, transaction timeouts, and recovery cases.
 
 ## 🤝 Contributing
 

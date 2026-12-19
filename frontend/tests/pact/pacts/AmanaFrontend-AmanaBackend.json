@@ -86,6 +86,377 @@
       }
     },
     {
+      "description": "a request for a public wallet reputation",
+      "providerStates": [
+        {
+          "name": "a wallet with a completed trade history"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/users/GDNM7WSJ7VIUVK2TSZ2OQES5XR2663TZEIBFXRDT56B5IRLHERVWSXMU/reputation"
+      },
+      "response": {
+        "body": {
+          "completedTrades": 23,
+          "disputedTrades": 0,
+          "history": [
+            {
+              "event": "Dispute on trade 42949672... was resolved",
+              "id": "dispute-1",
+              "impact": -10,
+              "impactLabel": "-10",
+              "timestamp": "2026-01-01T00:00:00.000Z",
+              "type": "dispute_resolved"
+            }
+          ],
+          "successRate": 95.8,
+          "totalTrades": 24,
+          "trustScore": 92
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.completedTrades": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.disputedTrades": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.history": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.history[*].event": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.history[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.history[*].impact": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.history[*].impactLabel": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.history[*].timestamp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "format": "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                  "match": "datetime"
+                }
+              ]
+            },
+            "$.history[*].type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.successRate": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.totalTrades": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.trustScore": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request for a stream's remaining amounts",
+      "providerStates": [
+        {
+          "name": "a stream exists with partially claimed vested funds"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock-token"
+        },
+        "method": "GET",
+        "path": "/api/v1/streams/stream-7f3a9c/remaining"
+      },
+      "response": {
+        "body": {
+          "assetCode": "USDC",
+          "assetIssuer": "GDNM7WSJ7VIUVK2TSZ2OQES5XR2663TZEIBFXRDT56B5IRLHERVWSXMU",
+          "claimed": "250000",
+          "decimals": 7,
+          "pendingClawback": "0",
+          "totalVested": "1000000",
+          "unclaimed": "750000"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.assetCode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.assetIssuer": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.claimed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            },
+            "$.decimals": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pendingClawback": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            },
+            "$.totalVested": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            },
+            "$.unclaimed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request for the authenticated user's reputation",
+      "providerStates": [
+        {
+          "name": "an authenticated user with trade history"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock-token"
+        },
+        "method": "GET",
+        "path": "/api/v1/users/me/reputation"
+      },
+      "response": {
+        "body": {
+          "completedTrades": 5,
+          "disputedTrades": 1,
+          "history": [
+            {
+              "event": "Completed trade as buyer (42949672...)",
+              "id": "trade-4294967297",
+              "impact": 5,
+              "impactLabel": "+5",
+              "timestamp": "2026-01-01T00:00:00.000Z",
+              "type": "trade_completed"
+            }
+          ],
+          "successRate": 83.3,
+          "totalTrades": 6,
+          "trustScore": 75
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.completedTrades": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.disputedTrades": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.history": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.history[*].event": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.history[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.history[*].impact": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.history[*].impactLabel": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.history[*].timestamp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "format": "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                  "match": "datetime"
+                }
+              ]
+            },
+            "$.history[*].type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.successRate": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.totalTrades": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.trustScore": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "a request for the wallet balance",
       "providerStates": [
         {
@@ -229,6 +600,301 @@
       }
     },
     {
+      "description": "a request to list in-app notifications",
+      "providerStates": [
+        {
+          "name": "the user has in-app notifications"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock-token"
+        },
+        "method": "GET",
+        "path": "/api/v1/notifications",
+        "query": {
+          "limit": [
+            "20"
+          ],
+          "page": [
+            "1"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "notifications": [
+            {
+              "createdAt": "2026-01-15T10:00:00.000Z",
+              "id": 1,
+              "isRead": false,
+              "message": "Your trade #1024 has been successfully created.",
+              "metadata": {
+                "tradeId": "TRD-FIXTURE-0001"
+              },
+              "title": "Trade Created",
+              "type": "success"
+            }
+          ],
+          "pagination": {
+            "limit": 20,
+            "page": 1,
+            "total": 1,
+            "totalPages": 1
+          },
+          "unreadCount": 1
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.notifications": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.notifications[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "format": "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                  "match": "datetime"
+                }
+              ]
+            },
+            "$.notifications[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.notifications[*].isRead": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.notifications[*].message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.notifications[*].metadata": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.notifications[*].title": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.notifications[*].type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.unreadCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request to preview a stream clawback",
+      "providerStates": [
+        {
+          "name": "an admin is authenticated and an actionable stream exists"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "250000"
+        },
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock-token",
+          "Content-Type": "application/json"
+        },
+        "method": "POST",
+        "path": "/admin/streams/stream-7f3a9c/clawback/preview"
+      },
+      "response": {
+        "body": {
+          "postClawbackBalance": "500000",
+          "preview": true,
+          "remainingVested": "750000",
+          "requestedClawback": "250000",
+          "streamId": "stream-7f3a9c",
+          "timestamp": "2026-01-01T00:00:00.000Z"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.postClawbackBalance": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            },
+            "$.preview": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.remainingVested": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            },
+            "$.requestedClawback": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d+"
+                }
+              ]
+            },
+            "$.streamId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.timestamp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "format": "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                  "match": "datetime"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request to resume a stream",
+      "providerStates": [
+        {
+          "name": "an admin is authenticated and a suspended stream exists"
+        }
+      ],
+      "request": {
+        "body": {
+          "note": "Counterparty cleared after review"
+        },
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock-token",
+          "Content-Type": "application/json"
+        },
+        "method": "POST",
+        "path": "/admin/streams/stream-7f3a9c/resume"
+      },
+      "response": {
+        "body": {
+          "note": "Counterparty cleared after review",
+          "resumedAt": "2026-01-01T00:00:00.000Z",
+          "resumedBy": "GDNM7WSJ7VIUVK2TSZ2OQES5XR2663TZEIBFXRDT56B5IRLHERVWSXMU",
+          "status": "active",
+          "streamId": "stream-7f3a9c"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.note": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.resumedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "format": "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                  "match": "datetime"
+                }
+              ]
+            },
+            "$.resumedBy": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.streamId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "a request to search for maize",
       "providerStates": [
         {
@@ -350,6 +1016,92 @@
               ]
             },
             "$.users[*].title": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request to suspend a stream",
+      "providerStates": [
+        {
+          "name": "an admin is authenticated and a suspendable stream exists"
+        }
+      ],
+      "request": {
+        "body": {
+          "reason": "Suspicious counterparty activity"
+        },
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock-token",
+          "Content-Type": "application/json"
+        },
+        "method": "POST",
+        "path": "/admin/streams/stream-7f3a9c/suspend"
+      },
+      "response": {
+        "body": {
+          "reason": "Suspicious counterparty activity",
+          "reversible": true,
+          "status": "suspended",
+          "streamId": "stream-7f3a9c",
+          "suspendedAt": "2026-01-01T00:00:00.000Z",
+          "suspendedBy": "GDNM7WSJ7VIUVK2TSZ2OQES5XR2663TZEIBFXRDT56B5IRLHERVWSXMU"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.reversible": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.streamId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.suspendedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "format": "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                  "match": "datetime"
+                }
+              ]
+            },
+            "$.suspendedBy": {
               "combine": "AND",
               "matchers": [
                 {

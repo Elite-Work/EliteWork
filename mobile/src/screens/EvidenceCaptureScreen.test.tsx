@@ -575,4 +575,160 @@ describe('EvidenceCaptureScreen (#279)', () => {
       alertSpy.mockRestore();
     });
   });
+
+  describe('capture gating and payload shape (#441)', () => {
+  /** Captures a simulated video and returns the rendered screen utilities. */
+  function captureVideo(utils: ReturnType<typeof render>) {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    act(() => {
+      fireEvent.press(
+        utils.getByRole('button', { name: 'Tap to record a video' })
+      );
+    });
+    const simulateBtn = alertSpy.mock.calls[0][2]?.find(
+      (b) => b.text === 'Simulate Capture'
+    );
+    act(() => {
+      simulateBtn?.onPress?.();
+    });
+    alertSpy.mockRestore();
+    return utils;
+  }
+
+  /**
+   * Captures the `{ uri, name, type }` value passed to FormData for the
+   * `file` entry. The jest FormData polyfill stringifies proprietary file
+   * parts, so the appended value is observed on the prototype instead of
+   * being read back out of the instance.
+   */
+  function appendedFilePart(spy: jest.SpyInstance): {
+    uri: string;
+    name: string;
+    type: string;
+  } {
+    const call = spy.mock.calls.find(([name]) => name === 'file');
+    return call?.[1] as { uri: string; name: string; type: string };
+  }
+
+  it('disables the capture tile once media is captured', () => {
+    const props = createProps();
+    const utils = captureVideo(render(<EvidenceCaptureScreen {...props} />));
+
+    const tile = utils.getByRole('button', {
+      name: new RegExp(`Video captured: evidence-${mockTradeId}`),
+    });
+    expect(tile.props.accessibilityState).toEqual({ disabled: true });
+    // A captured tile has no press handler, so it cannot re-open the prompt.
+    expect(tile.props.onPress).toBeUndefined();
+  });
+
+  it('hides the retake control while an upload is in flight', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    let resolveUpload!: (value: unknown) => void;
+    mockPost.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveUpload = resolve;
+      })
+    );
+
+    const props = createProps();
+    const utils = captureVideo(render(<EvidenceCaptureScreen {...props} />));
+
+    act(() => {
+      fireEvent.press(utils.getByRole('button', { name: 'Upload video' }));
+    });
+
+    expect(utils.queryByRole('button', { name: 'Retake' })).toBeNull();
+    const tile = utils.getByRole('button', {
+      name: new RegExp(`Video captured: evidence-${mockTradeId}`),
+    });
+    expect(tile.props.accessibilityState).toEqual({ disabled: true });
+
+    await act(async () => {
+      resolveUpload({ data: { success: true } });
+    });
+
+    alertSpy.mockRestore();
+  });
+
+  it('appends the captured video as a file part with an mp4 mime type', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    const appendSpy = jest.spyOn(FormData.prototype, 'append');
+    mockPost.mockResolvedValueOnce({ data: { success: true } });
+
+    const props = createProps();
+    const utils = captureVideo(render(<EvidenceCaptureScreen {...props} />));
+
+    await act(async () => {
+      fireEvent.press(utils.getByRole('button', { name: 'Upload video' }));
+    });
+
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    const filePart = appendedFilePart(appendSpy);
+    expect(filePart.type).toBe('video/mp4');
+    expect(filePart.uri).toMatch(/^file:\/\/simulated-evidence-.*\.mp4$/);
+    expect(filePart.name).toMatch(new RegExp(`^evidence-${mockTradeId}-.*\\.mp4$`));
+
+    appendSpy.mockRestore();
+    alertSpy.mockRestore();
+  });
+
+  it('appends the captured photo as a file part with a jpeg mime type', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    const appendSpy = jest.spyOn(FormData.prototype, 'append');
+    mockPost.mockResolvedValueOnce({ data: { success: true } });
+
+    const props = createProps();
+    const utils = render(<EvidenceCaptureScreen {...props} />);
+
+    act(() => {
+      fireEvent.press(utils.getByRole('radio', { name: 'Photo evidence type' }));
+    });
+    act(() => {
+      fireEvent.press(utils.getByRole('button', { name: 'Tap to capture a photo' }));
+    });
+    const simulateBtn = alertSpy.mock.calls[0][2]?.find(
+      (b) => b.text === 'Simulate Capture'
+    );
+    act(() => {
+      simulateBtn?.onPress?.();
+    });
+
+    await act(async () => {
+      fireEvent.press(utils.getByRole('button', { name: 'Upload photo' }));
+    });
+
+    const [, formData] = mockPost.mock.calls[0];
+    expect(formData).toBeInstanceOf(FormData);
+    const filePart = appendedFilePart(appendSpy);
+    expect(filePart.type).toBe('image/jpeg');
+    expect(filePart.name).toMatch(/\.jpg$/);
+    expect(filePart.uri).toMatch(/\.jpg$/);
+
+    appendSpy.mockRestore();
+    alertSpy.mockRestore();
+  });
+
+  it('replaces the capture form with the success card once uploaded', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    mockPost.mockResolvedValueOnce({ data: { success: true } });
+
+    const props = createProps();
+    const utils = captureVideo(render(<EvidenceCaptureScreen {...props} />));
+
+    await act(async () => {
+      fireEvent.press(utils.getByRole('button', { name: 'Upload video' }));
+    });
+
+    expect(await utils.findByText('Evidence Uploaded')).toBeTruthy();
+    expect(utils.queryByText('Evidence Type')).toBeNull();
+    expect(utils.queryByText('Record Delivery Video')).toBeNull();
+    expect(utils.queryByRole('button', { name: 'Upload video' })).toBeNull();
+    expect(utils.queryByRole('button', { name: 'Retake' })).toBeNull();
+    expect(utils.getByRole('header')).toBeTruthy();
+    expect(utils.getByText(`Trade: #${mockTradeId.slice(0, 12)}…`)).toBeTruthy();
+
+    alertSpy.mockRestore();
+  });
+  });
 });

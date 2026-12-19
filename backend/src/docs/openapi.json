@@ -56,13 +56,10 @@
       "name": "Goals"
     },
     {
-      "name": "Notifications"
-    },
-    {
       "name": "Stellar"
     },
     {
-      "name": "Cooperatives"
+      "name": "Webhooks"
     }
   ],
   "components": {
@@ -207,21 +204,10 @@
           ]
         }
       },
-      "ListTradesCursorQuery": {
-        "in": "query",
-        "name": "cursor",
-        "required": false,
-        "description": "Opaque cursor from a previous response's `pageInfo.nextCursor`. Pass it back verbatim to load the next page. When `cursor` is sent (or `page` is omitted) the response uses the cursor envelope `{ items, pageInfo }`.",
-        "schema": {
-          "type": "string"
-        }
-      },
       "ListTradesPageQuery": {
         "in": "query",
         "name": "page",
         "required": false,
-        "deprecated": true,
-        "description": "Legacy offset pagination, kept only for un-migrated clients. Prefer `cursor`; offset requests receive a deprecation `Warning` header and a `pagination` object instead of `pageInfo`.",
         "schema": {
           "type": "integer",
           "minimum": 1,
@@ -247,17 +233,6 @@
           "type": "string"
         },
         "example": "createdAt:desc"
-      },
-      "ListTradesSearchQuery": {
-        "in": "query",
-        "name": "q",
-        "required": false,
-        "description": "Free-text search over the trade's commodity label and the counterparty display name, matched with the Supabase full-text index (websearch syntax). Blank values are treated as no filter.",
-        "schema": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "example": "maize"
       },
       "IncludeInactiveCategoriesQuery": {
         "in": "query",
@@ -303,322 +278,9 @@
           "pattern": "^[a-zA-Z0-9._-]+$"
         },
         "example": "beta"
-      },
-      "NotificationIdPath": {
-        "in": "path",
-        "name": "id",
-        "required": true,
-        "description": "In-app notification identifier. Must be a numeric string.",
-        "schema": {
-          "type": "string",
-          "pattern": "^\\d+$"
-        },
-        "example": "42"
       }
     },
     "schemas": {
-      "InAppNotification": {
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "message",
-          "type",
-          "isRead",
-          "metadata",
-          "createdAt"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "example": 42
-          },
-          "title": {
-            "type": "string",
-            "example": "Trade funded"
-          },
-          "message": {
-            "type": "string",
-            "example": "Trade #4294967297 has been funded."
-          },
-          "type": {
-            "type": "string",
-            "description": "Notification job type set by the producer. Stored values are not enumerated in the backend.",
-            "example": "in_app"
-          },
-          "isRead": {
-            "type": "boolean",
-            "example": false
-          },
-          "metadata": {
-            "type": "object",
-            "nullable": true,
-            "additionalProperties": true,
-            "description": "Free-form context set by the notification producer. Shape varies by `type`."
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "NotificationListResponse": {
-        "type": "object",
-        "required": [
-          "notifications",
-          "pagination",
-          "unreadCount"
-        ],
-        "properties": {
-          "notifications": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InAppNotification"
-            }
-          },
-          "pagination": {
-            "type": "object",
-            "required": [
-              "page",
-              "limit",
-              "total",
-              "totalPages"
-            ],
-            "properties": {
-              "page": {
-                "type": "integer",
-                "example": 1
-              },
-              "limit": {
-                "type": "integer",
-                "example": 20
-              },
-              "total": {
-                "type": "integer",
-                "example": 57
-              },
-              "totalPages": {
-                "type": "integer",
-                "example": 3
-              }
-            }
-          },
-          "unreadCount": {
-            "type": "integer",
-            "example": 5
-          }
-        }
-      },
-      "MessageResponse": {
-        "type": "object",
-        "required": [
-          "message"
-        ],
-        "properties": {
-          "message": {
-            "type": "string",
-            "example": "Notification marked as read"
-          }
-        }
-      },
-      "NotificationReadAllResponse": {
-        "type": "object",
-        "required": [
-          "message",
-          "count"
-        ],
-        "properties": {
-          "message": {
-            "type": "string",
-            "example": "All notifications marked as read"
-          },
-          "count": {
-            "type": "integer",
-            "description": "Number of notifications updated.",
-            "example": 5
-          }
-        }
-      },
-      "NotificationPreferences": {
-        "type": "object",
-        "description": "Map of event key to the channels that should receive that event. Channels are limited to `email`, `push`, `in-app` and `sms`, with at most four per event. Event keys are not enumerated by the backend; the example keys are illustrative.",
-        "additionalProperties": {
-          "type": "array",
-          "maxItems": 4,
-          "items": {
-            "type": "string",
-            "enum": [
-              "email",
-              "push",
-              "in-app",
-              "sms"
-            ]
-          }
-        },
-        "example": {
-          "trade-funded": [
-            "email",
-            "push"
-          ],
-          "trade-released": [
-            "in-app",
-            "sms"
-          ]
-        }
-      },
-      "NotificationPreferencesResponse": {
-        "type": "object",
-        "required": [
-          "preferences",
-          "phoneNumber"
-        ],
-        "properties": {
-          "preferences": {
-            "$ref": "#/components/schemas/NotificationPreferences"
-          },
-          "phoneNumber": {
-            "type": "string",
-            "nullable": true,
-            "example": "+2348012345678"
-          }
-        }
-      },
-      "NotificationPreferencesUpdateResponse": {
-        "type": "object",
-        "required": [
-          "preferences"
-        ],
-        "properties": {
-          "preferences": {
-            "$ref": "#/components/schemas/NotificationPreferences"
-          }
-        }
-      },
-      "SmsSettingsRequest": {
-        "type": "object",
-        "required": [
-          "phoneNumber"
-        ],
-        "properties": {
-          "phoneNumber": {
-            "type": "string",
-            "pattern": "^\\+[1-9]\\d{7,14}$",
-            "description": "E.164 phone number. Surrounding whitespace is trimmed before validation. No per-country validation is applied; the SMS provider reports invalid numbers.",
-            "example": "+2348012345678"
-          }
-        }
-      },
-      "PilotRegisterRequest": {
-        "type": "object",
-        "required": [
-          "name",
-          "adminWallet",
-          "contactEmail",
-          "region"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "example": "Northern Farmers Alliance"
-          },
-          "adminWallet": {
-            "type": "string",
-            "example": "GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVWGS"
-          },
-          "contactEmail": {
-            "type": "string",
-            "format": "email",
-            "example": "admin@northernfarmers.org"
-          },
-          "region": {
-            "type": "string",
-            "example": "Kaduna"
-          },
-          "description": {
-            "type": "string",
-            "example": "Regional grain producers cooperative"
-          },
-          "estimatedMembers": {
-            "type": "integer",
-            "example": 120
-          }
-        }
-      },
-      "PilotCooperativeRecord": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "adminWallet",
-          "contactEmail",
-          "region",
-          "trialPeriod",
-          "isTrialPeriod",
-          "trialDays",
-          "trialEndsAt",
-          "status",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "example": "coop-pilot-12345"
-          },
-          "name": {
-            "type": "string",
-            "example": "Northern Farmers Alliance"
-          },
-          "adminWallet": {
-            "type": "string",
-            "example": "ga7qynf7sowq3glr2bgmzehxavirza4kvwltjjfc7mgxua74p7ujvwgs"
-          },
-          "contactEmail": {
-            "type": "string",
-            "example": "admin@northernfarmers.org"
-          },
-          "region": {
-            "type": "string",
-            "example": "Kaduna"
-          },
-          "description": {
-            "type": "string",
-            "example": "Regional grain producers cooperative"
-          },
-          "estimatedMembers": {
-            "type": "integer",
-            "example": 120
-          },
-          "trialPeriod": {
-            "type": "boolean",
-            "example": true
-          },
-          "isTrialPeriod": {
-            "type": "boolean",
-            "example": true
-          },
-          "trialDays": {
-            "type": "integer",
-            "example": 90
-          },
-          "trialEndsAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "status": {
-            "type": "string",
-            "example": "ACTIVE"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
       "ErrorEnvelope": {
         "type": "object",
         "properties": {
@@ -1354,89 +1016,6 @@
           "routes"
         ]
       },
-      "ReputationEvent": {
-        "type": "object",
-        "required": [
-          "id",
-          "event",
-          "impact",
-          "impactLabel",
-          "timestamp",
-          "type"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "event": {
-            "type": "string"
-          },
-          "impact": {
-            "type": "number"
-          },
-          "impactLabel": {
-            "type": "string",
-            "description": "Signed display form of `impact`, e.g. `+5` or `-10`."
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "trade_completed",
-              "trade_initiated",
-              "dispute_initiated",
-              "dispute_resolved",
-              "dispute_involved",
-              "account_created"
-            ]
-          }
-        }
-      },
-      "ReputationResponse": {
-        "type": "object",
-        "required": [
-          "trustScore",
-          "totalTrades",
-          "completedTrades",
-          "disputedTrades",
-          "successRate",
-          "history"
-        ],
-        "properties": {
-          "trustScore": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 100
-          },
-          "totalTrades": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "completedTrades": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "disputedTrades": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "successRate": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100
-          },
-          "history": {
-            "type": "array",
-            "maxItems": 20,
-            "items": {
-              "$ref": "#/components/schemas/ReputationEvent"
-            }
-          }
-        }
-      },
       "UserProfile": {
         "type": "object",
         "additionalProperties": true,
@@ -1511,11 +1090,6 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 10000
-          },
-          "commodity": {
-            "type": "string",
-            "maxLength": 100,
-            "description": "Optional off-chain commodity label used for trade search."
           }
         },
         "required": [
@@ -1590,53 +1164,6 @@
             "items": {
               "$ref": "#/components/schemas/TradeSummary"
             }
-          },
-          "pageInfo": {
-            "type": "object",
-            "description": "Present in cursor mode (the default, and whenever `cursor` is sent).",
-            "properties": {
-              "nextCursor": {
-                "type": "string",
-                "nullable": true,
-                "description": "Pass as `cursor` to load the next page; null on the last page."
-              },
-              "hasNextPage": {
-                "type": "boolean"
-              },
-              "limit": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "nextCursor",
-              "hasNextPage",
-              "limit"
-            ]
-          },
-          "pagination": {
-            "type": "object",
-            "deprecated": true,
-            "description": "Legacy offset envelope returned only when `page` is supplied without a cursor.",
-            "properties": {
-              "page": {
-                "type": "integer"
-              },
-              "limit": {
-                "type": "integer"
-              },
-              "total": {
-                "type": "integer"
-              },
-              "totalPages": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "page",
-              "limit",
-              "total",
-              "totalPages"
-            ]
           }
         },
         "required": [
@@ -2133,52 +1660,124 @@
           "timestamp"
         ]
       },
-      "StellarAsset": {
+      "WebhookCreatedResponse": {
         "type": "object",
+        "description": "Response body returned on successful webhook subscription creation.\nThe `secret` field is the raw HMAC signing secret and is returned\n**only once** at creation time — the backend stores only the SHA-256\nhash. Callers must persist it immediately.",
         "required": [
-          "code",
-          "issuer",
-          "supply",
-          "authRequired",
-          "authRevocable",
-          "authClawbackEnabled",
-          "numAccounts"
+          "id",
+          "url",
+          "events",
+          "secret",
+          "isActive",
+          "createdAt"
         ],
         "properties": {
-          "code": {
+          "id": {
+            "type": "integer",
+            "description": "Unique webhook subscription identifier."
+          },
+          "url": {
             "type": "string",
-            "description": "Asset code, defaulting to XLM when Horizon omits it."
+            "format": "uri",
+            "description": "Delivery endpoint that will receive event payloads."
           },
-          "issuer": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event types the subscription listens for."
+          },
+          "secret": {
             "type": "string",
-            "description": "Asset issuer account, or an empty string when Horizon omits it."
+            "description": "Raw HMAC-SHA256 secret returned once on creation.\nStore it securely — subsequent GETs do not include it."
           },
-          "supply": {
+          "isActive": {
+            "type": "boolean",
+            "description": "Whether the subscription is currently active."
+          },
+          "createdAt": {
             "type": "string",
-            "description": "Asset amount or the authorized-balance total."
-          },
-          "authRequired": {
-            "type": "boolean"
-          },
-          "authRevocable": {
-            "type": "boolean"
-          },
-          "authClawbackEnabled": {
-            "type": "boolean"
-          },
-          "numAccounts": {
-            "type": "integer"
+            "format": "date-time",
+            "description": "ISO-8601 creation timestamp."
           }
         }
       },
-      "StellarError": {
+      "WebhookSummary": {
         "type": "object",
+        "description": "Webhook subscription summary returned by the list endpoint.",
         "required": [
-          "error"
+          "id",
+          "url",
+          "events",
+          "isActive",
+          "createdAt",
+          "updatedAt"
         ],
         "properties": {
-          "error": {
-            "type": "string"
+          "id": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WebhookListResponse": {
+        "type": "object",
+        "required": [
+          "webhooks"
+        ],
+        "properties": {
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookSummary"
+            }
+          }
+        }
+      },
+      "WebhookCreateRequest": {
+        "type": "object",
+        "required": [
+          "url",
+          "events"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "HTTPS endpoint that will receive signed POST requests."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "description": "At least one event type must be specified."
+          },
+          "secret": {
+            "type": "string",
+            "description": "Optional caller-supplied HMAC-SHA256 signing secret.\nIf omitted the backend generates a cryptographically random one."
           }
         }
       }
@@ -2269,46 +1868,117 @@
     }
   },
   "paths": {
-    "/api/cooperatives/pilot-register": {
-      "post": {
+    "/api/admin/dlq": {
+      "get": {
         "tags": [
-          "Cooperatives"
+          "Admin"
         ],
-        "summary": "Register a regional cooperative for the Phase 4 pilot program",
-        "description": "Creates a new pilot cooperative record with an active trial-period flag.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PilotRegisterRequest"
-              }
+        "summary": "List dead-letter queue event summaries",
+        "description": "Returns a paginated list of dead-lettered job summaries (defaulting to\nthe `webhooks` queue) including event ID, SHA-256 payload hash, failure\nreason, error class, retry count, and failure timestamp.",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "query",
+            "description": "Source queue name (defaults to `webhooks`).",
+            "schema": {
+              "type": "string",
+              "default": "webhooks"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
             }
           }
-        },
+        ],
         "responses": {
-          "201": {
-            "description": "Cooperative registered successfully",
+          "200": {
+            "description": "Dead-letter event summaries",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PilotCooperativeRecord"
+                  "type": "object",
+                  "properties": {
+                    "queue": {
+                      "type": "string"
+                    },
+                    "depth": {
+                      "type": "integer"
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "eventId": {
+                            "type": "string"
+                          },
+                          "queue": {
+                            "type": "string"
+                          },
+                          "jobName": {
+                            "type": "string"
+                          },
+                          "payloadHash": {
+                            "type": "string"
+                          },
+                          "failureReason": {
+                            "type": "string"
+                          },
+                          "errorClass": {
+                            "type": "string"
+                          },
+                          "retryCount": {
+                            "type": "integer"
+                          },
+                          "failedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
+            "$ref": "#/components/responses/ValidationError"
           },
-          "429": {
-            "description": "Too many registration attempts from this client IP.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppErrorResponse"
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -2898,291 +2568,6 @@
         }
       }
     },
-    "/stellar/account/{address}/balance": {
-      "get": {
-        "tags": [
-          "Stellar"
-        ],
-        "summary": "Get the balances for a Stellar account",
-        "description": "Returns an empty balance list when the account is not funded.",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "address",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 56,
-              "maxLength": 56,
-              "pattern": "^G"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Account balances, or an empty list for an unfunded account.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "address",
-                    "balances"
-                  ],
-                  "properties": {
-                    "address": {
-                      "type": "string"
-                    },
-                    "balances": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "assetType",
-                          "assetCode",
-                          "issuer",
-                          "balance",
-                          "limit"
-                        ],
-                        "properties": {
-                          "assetType": {
-                            "type": "string",
-                            "description": "Horizon asset type, including native and liquidity-pool shares."
-                          },
-                          "assetCode": {
-                            "type": "string",
-                            "description": "Asset code, or an empty string for liquidity-pool shares."
-                          },
-                          "issuer": {
-                            "type": "string",
-                            "nullable": true,
-                            "description": "Asset issuer, liquidity pool ID, or null for native XLM."
-                          },
-                          "balance": {
-                            "type": "string"
-                          },
-                          "limit": {
-                            "type": "string",
-                            "nullable": true
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The address is missing or has an invalid shape.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Horizon could not provide account data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/stellar/account/create": {
-      "post": {
-        "tags": [
-          "Stellar"
-        ],
-        "summary": "Create a Stellar keypair",
-        "description": "Creates a keypair and returns its secret encrypted by the backend. On testnet, `fund: true` requests a Friendbot airdrop; funding failure does not prevent account creation.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "fund": {
-                    "type": "boolean",
-                    "description": "Request testnet funding through Friendbot."
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "The account was created. `funded` indicates whether a testnet airdrop succeeded.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "publicKey",
-                    "encryptedSecretKey",
-                    "funded"
-                  ],
-                  "properties": {
-                    "publicKey": {
-                      "type": "string"
-                    },
-                    "encryptedSecretKey": {
-                      "type": "string",
-                      "description": "Encrypted Stellar secret key; decrypt using the backend's configured key."
-                    },
-                    "funded": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/stellar/assets": {
-      "get": {
-        "tags": [
-          "Stellar"
-        ],
-        "summary": "List Stellar assets",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "issuer",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Limit results to assets issued by this Stellar account."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Up to 200 matching assets and whether the response came from cache.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "assets",
-                    "cached"
-                  ],
-                  "properties": {
-                    "assets": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/StellarAsset"
-                      }
-                    },
-                    "cached": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Horizon could not provide asset data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/stellar/assets/{code}": {
-      "get": {
-        "tags": [
-          "Stellar"
-        ],
-        "summary": "Find Stellar assets by asset code",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "code",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "issuer",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Limit results to assets issued by this Stellar account."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Matching assets and whether the response came from cache.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "assets",
-                    "cached"
-                  ],
-                  "properties": {
-                    "assets": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/StellarAsset"
-                      }
-                    },
-                    "cached": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No assets were found for the requested code.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Horizon could not provide asset data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/stellar/fees": {
       "get": {
         "tags": [
@@ -3211,14 +2596,6 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "feeCharged",
-                    "maxFee",
-                    "ledger",
-                    "lastLedgerBaseFee",
-                    "ledgerCapacityUsage",
-                    "recommended"
-                  ],
                   "properties": {
                     "feeCharged": {
                       "type": "object",
@@ -3244,18 +2621,6 @@
                     },
                     "recommended": {
                       "type": "object",
-                      "required": [
-                        "perOperationFee",
-                        "transactionFee",
-                        "operations",
-                        "percentile",
-                        "percentileFee",
-                        "multiplier",
-                        "congested",
-                        "cappedAtMax",
-                        "minStroops",
-                        "maxStroops"
-                      ],
                       "properties": {
                         "perOperationFee": {
                           "type": "integer",
@@ -3302,134 +2667,12 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/stellar/tx/{hash}/status": {
-      "get": {
-        "tags": [
-          "Stellar"
-        ],
-        "summary": "Get the status of a Stellar transaction",
-        "description": "Returns success or failure details for a known transaction, or pending when Horizon does not yet know the hash.",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "hash",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 64,
-              "maxLength": 64
-            },
-            "description": "Stellar transaction hash."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The transaction is confirmed.",
-            "content": {
-              "application/json": {
-                "schema": {
                   "type": "object",
-                  "required": [
-                    "status",
-                    "resultCodes",
-                    "ledger",
-                    "hash",
-                    "createdAt"
-                  ],
                   "properties": {
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "success",
-                        "failed"
-                      ]
-                    },
-                    "resultCodes": {
-                      "type": "object",
-                      "required": [
-                        "transaction",
-                        "operations"
-                      ],
-                      "properties": {
-                        "transaction": {
-                          "type": "string"
-                        },
-                        "operations": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "ledger": {
-                      "type": "integer"
-                    },
-                    "hash": {
-                      "type": "string"
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The transaction hash is missing or has an invalid length.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The transaction is not yet known to Horizon and may still be pending.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "status",
-                    "hash",
-                    "message"
-                  ],
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "pending"
-                      ]
-                    },
-                    "hash": {
-                      "type": "string"
-                    },
-                    "message": {
+                    "error": {
                       "type": "string"
                     }
                   }
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Horizon could not provide transaction status.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StellarError"
                 }
               }
             }
@@ -3926,70 +3169,6 @@
         }
       }
     },
-    "/users/me/reputation": {
-      "get": {
-        "tags": [
-          "Users"
-        ],
-        "summary": "Fetch the authenticated user's reputation",
-        "description": "Error code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Reputation summary returned.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReputationResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/users/{address}/reputation": {
-      "get": {
-        "tags": [
-          "Users"
-        ],
-        "summary": "Fetch a public reputation summary by Stellar address",
-        "description": "Public endpoint, no authentication. Error code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/UserAddressPath"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Reputation summary returned.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReputationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/dispute-categories": {
       "get": {
         "tags": [
@@ -4445,7 +3624,7 @@
           "Trades"
         ],
         "summary": "List the authenticated user's trades",
-        "description": "Cursor-paginated by default: send `cursor` (from the previous page's `pageInfo.nextCursor`) and read `pageInfo` for the next one. The caller's watchlisted trades are still returned first. The legacy `page` parameter is deprecated and switches the response to the old `pagination` envelope.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
         "security": [
           {
             "bearerAuth": []
@@ -4456,9 +3635,6 @@
             "$ref": "#/components/parameters/ListTradesStatusQuery"
           },
           {
-            "$ref": "#/components/parameters/ListTradesCursorQuery"
-          },
-          {
             "$ref": "#/components/parameters/ListTradesPageQuery"
           },
           {
@@ -4466,9 +3642,6 @@
           },
           {
             "$ref": "#/components/parameters/ListTradesSortQuery"
-          },
-          {
-            "$ref": "#/components/parameters/ListTradesSearchQuery"
           }
         ],
         "responses": {
@@ -4493,222 +3666,6 @@
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
-          }
-        }
-      }
-    },
-    "/trades/export": {
-      "get": {
-        "tags": [
-          "Trades"
-        ],
-        "summary": "Export the authenticated user's trades as JSON, CSV, or a single-trade PDF receipt",
-        "description": "Returns trades where the authenticated caller is either buyer or seller. Supports `format=json` (default, paginated), `format=csv` (UTF-8 CSV with BOM), or `format=pdf` (single-trade PDF receipt, requires `tradeId`).\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "format",
-            "in": "query",
-            "required": false,
-            "description": "Export format. Defaults to json.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "csv",
-                "json",
-                "pdf"
-              ],
-              "default": "json"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "description": "Optional trade status filter.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "PENDING_SIGNATURE",
-                "CREATED",
-                "FUNDED",
-                "DELIVERED",
-                "COMPLETED",
-                "DISPUTED",
-                "CANCELLED",
-                "EXPIRED"
-              ]
-            }
-          },
-          {
-            "name": "dateFrom",
-            "in": "query",
-            "required": false,
-            "description": "Filter trades created at or after this ISO 8601 timestamp.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "dateTo",
-            "in": "query",
-            "required": false,
-            "description": "Filter trades created at or before this ISO 8601 timestamp.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "description": "Page number when format=json.",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Page size when format=json (max 100).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 50
-            }
-          },
-          {
-            "name": "tradeId",
-            "in": "query",
-            "required": false,
-            "description": "Trade identifier. Required when format=pdf.",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Exported trades returned as JSON (default), CSV (`text/csv`), or PDF (`application/pdf`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "pagination"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "tradeId": {
-                            "type": "string"
-                          },
-                          "buyerAddress": {
-                            "type": "string"
-                          },
-                          "sellerAddress": {
-                            "type": "string"
-                          },
-                          "amountUsdc": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "type": "string"
-                          },
-                          "fundedAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "nullable": true
-                          },
-                          "deliveredAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "nullable": true
-                          },
-                          "completedAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "nullable": true
-                          },
-                          "createdAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "updatedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          }
-                        }
-                      }
-                    },
-                    "pagination": {
-                      "type": "object",
-                      "required": [
-                        "page",
-                        "limit",
-                        "total",
-                        "totalPages"
-                      ],
-                      "properties": {
-                        "page": {
-                          "type": "integer"
-                        },
-                        "limit": {
-                          "type": "integer"
-                        },
-                        "total": {
-                          "type": "integer"
-                        },
-                        "totalPages": {
-                          "type": "integer"
-                        }
-                      }
-                    }
-                  }
-                }
-              },
-              "text/csv": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/pdf": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
-          },
-          "429": {
-            "description": "Rate limit exceeded."
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -4787,125 +3744,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
-          }
-        }
-      }
-    },
-    "/trades/{id}/receipt": {
-      "get": {
-        "tags": [
-          "Trades"
-        ],
-        "summary": "Download a trade receipt (PDF or JSON)",
-        "description": "Returns a receipt for a trade the caller is party to. The default PDF includes the trade id, parties, amount, status, and a QR code linking to the on-chain record (or a stellar.expert lookup when there is no settlement transaction yet). Pass `?format=json` for the same snapshot as a machine-readable document. Used by the web download button, the mobile share sheet, and integrations.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TradeIdPath"
-          },
-          {
-            "name": "format",
-            "in": "query",
-            "required": false,
-            "description": "Receipt encoding. Defaults to pdf.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "pdf",
-                "json"
-              ],
-              "default": "pdf"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Trade receipt returned as a PDF (default) or JSON document.",
-            "content": {
-              "application/pdf": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "tradeId",
-                    "buyerAddress",
-                    "sellerAddress",
-                    "amountUsdc",
-                    "status",
-                    "createdAt",
-                    "completedAt",
-                    "txHash",
-                    "onChainRecordUrl",
-                    "network"
-                  ],
-                  "properties": {
-                    "tradeId": {
-                      "type": "string"
-                    },
-                    "buyerAddress": {
-                      "type": "string"
-                    },
-                    "sellerAddress": {
-                      "type": "string"
-                    },
-                    "amountUsdc": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "completedAt": {
-                      "type": "string",
-                      "format": "date-time",
-                      "nullable": true
-                    },
-                    "txHash": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "onChainRecordUrl": {
-                      "type": "string",
-                      "format": "uri"
-                    },
-                    "network": {
-                      "type": "string",
-                      "enum": [
-                        "mainnet",
-                        "testnet"
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -6307,110 +5145,84 @@
         }
       }
     },
-    "/notifications": {
-      "get": {
+    "/webhooks": {
+      "post": {
         "tags": [
-          "Notifications"
+          "Webhooks"
         ],
-        "summary": "List the authenticated user's in-app notifications",
-        "description": "Returns notifications newest first. `unreadCount` counts all unread notifications for the caller, not only the returned page.\n`unreadOnly` uses JavaScript Boolean coercion, so any non-empty value (including `false`) is treated as `true`.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "summary": "Register a webhook subscription",
+        "description": "Creates a new webhook subscription for the authenticated user.\nReturns the subscription record including the raw HMAC-SHA256 signing\nsecret — this is the **only time** the secret is returned in plaintext.\nThe backend stores only its SHA-256 hash.\n\nEach outbound delivery signs the payload with\n`X-Amana-Signature: sha256=<hmac>` so the subscriber can verify\nauthenticity. Event types map to the backend's event-emitter topics.\n\nError code references: `VALIDATION_ERROR`, `AUTH_ERROR`, `INTERNAL_ERROR`.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "parameters": [
-          {
-            "in": "query",
-            "name": "unreadOnly",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false
-            },
-            "description": "Return only unread notifications."
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookCreateRequest"
+              }
             }
           }
-        ],
+        },
         "responses": {
-          "200": {
-            "description": "Notification page returned.",
+          "201": {
+            "description": "Webhook subscription created.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NotificationListResponse"
+                  "$ref": "#/components/schemas/WebhookCreatedResponse"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
+            "description": "Request body failed validation (invalid URL, missing events).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
         }
-      }
-    },
-    "/notifications/{id}/read": {
-      "patch": {
+      },
+      "get": {
         "tags": [
-          "Notifications"
+          "Webhooks"
         ],
-        "summary": "Mark one in-app notification as read",
-        "description": "Only the notification's owner may mark it as read. Marking an already-read notification is a no-op that returns 200 with a different message.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "summary": "List webhook subscriptions",
+        "description": "Returns all webhook subscriptions owned by the authenticated user,\nordered by creation date descending. Secrets are not returned.\n\nError code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/NotificationIdPath"
-          }
-        ],
         "responses": {
           "200": {
-            "description": "Notification marked as read, or already read.",
+            "description": "List of webhook subscriptions.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
+                  "$ref": "#/components/schemas/WebhookListResponse"
                 }
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
-          },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
@@ -6421,78 +5233,87 @@
         }
       }
     },
-    "/notifications/read-all": {
+    "/webhooks/{id}": {
+      "delete": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "Delete a webhook subscription",
+        "description": "Permanently removes a webhook subscription. The caller must own the\nsubscription (i.e. the subscription's `userId` must match the\nauthenticated user's wallet address). No further deliveries will be\nattempted after deletion.\n\nError code references: `AUTH_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Numeric webhook subscription identifier.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Webhook deleted successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "example": "Webhook deleted successfully"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Caller does not own the subscription.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/webhooks/inbound/{provider}": {
       "post": {
         "tags": [
-          "Notifications"
+          "Webhooks"
         ],
-        "summary": "Mark all of the authenticated user's unread notifications as read",
-        "description": "Returns the number of notifications updated. Does not accept a request body.\nError code references: `INTERNAL_ERROR`.",
-        "security": [
+        "summary": "Receive a signed inbound provider callback",
+        "description": "Accepts verified HMAC-signed callbacks from external providers (e.g.\npayment gateways, KYC services). The request body must be signed with\nthe provider's pre-shared secret registered in `INBOUND_WEBHOOK_SECRETS`.\n\nThe middleware validates:\n- `X-Amana-Signature` header (HMAC-SHA256 of the raw request body)\n- `X-Amana-Timestamp` header (replay-protection: rejects payloads older\n  than the configured tolerance window, default 5 minutes)\n\nA verified payload with no registered handler returns `202 accepted`\nwith `handled: false`; unrecognised providers are rejected with `401`.\n\nError code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
+        "parameters": [
           {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Unread notifications marked as read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationReadAllResponse"
-                }
-              }
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "description": "Provider name, matched against the secret registry (case-insensitive).",
+            "schema": {
+              "type": "string"
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/notifications/preferences": {
-      "get": {
-        "tags": [
-          "Notifications"
-        ],
-        "summary": "Get the authenticated user's notification preferences",
-        "description": "Returns an empty `preferences` object when none are stored or the stored value fails validation. `phoneNumber` is `null` until set via `PUT /notifications/sms-settings`.\nError code references: `INTERNAL_ERROR`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Preferences returned.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationPreferencesResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "Notifications"
-        ],
-        "summary": "Update notification preferences per event",
-        "description": "Merges the body into the stored preferences at the event-key level: each key in the body replaces that event's channel list, and keys not in the body are kept. Send an empty array to disable all channels for an event.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
-        "security": [
-          {
-            "bearerAuth": []
           }
         ],
         "requestBody": {
@@ -6500,72 +5321,79 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NotificationPreferences"
+                "type": "object",
+                "description": "Provider-specific event payload (structure varies by provider).",
+                "additionalProperties": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Merged preferences returned.",
+            "description": "Payload handled by a registered handler.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NotificationPreferencesUpdateResponse"
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "provider",
+                    "handled"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "ok"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "handled": {
+                      "type": "boolean",
+                      "example": true
+                    }
+                  }
                 }
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/notifications/sms-settings": {
-      "put": {
-        "tags": [
-          "Notifications"
-        ],
-        "summary": "Set the phone number used for SMS notifications",
-        "description": "The phone number is never inferred from the wallet or profile; the user must set it explicitly. Channel opt-in still lives in `preferences`.\nThe `preferences` field in the response reflects the stored value before this update.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SmsSettingsRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "SMS phone number saved.",
+          "202": {
+            "description": "Signature verified but no handler registered for this provider.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NotificationPreferencesResponse"
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "provider",
+                    "handled"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "accepted"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "handled": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
                 }
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/LegacyValidationError"
-          },
           "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
+            "description": "Signature verification failed or provider not recognised.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

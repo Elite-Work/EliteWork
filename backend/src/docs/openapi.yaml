@@ -60,6 +60,7 @@ tags:
   - name: Treasury
   - name: Goals
   - name: Stellar
+  - name: Webhooks
 components:
   securitySchemes:
     bearerAuth:
@@ -1116,6 +1117,88 @@ components:
         - overallProgressPercentage
         - goals
         - timestamp
+    WebhookCreatedResponse:
+      type: object
+      description: |-
+        Response body returned on successful webhook subscription creation.
+        The `secret` field is the raw HMAC signing secret and is returned
+        **only once** at creation time — the backend stores only the SHA-256
+        hash. Callers must persist it immediately.
+      required: [id, url, events, secret, isActive, createdAt]
+      properties:
+        id:
+          type: integer
+          description: Unique webhook subscription identifier.
+        url:
+          type: string
+          format: uri
+          description: Delivery endpoint that will receive event payloads.
+        events:
+          type: array
+          items:
+            type: string
+          description: Event types the subscription listens for.
+        secret:
+          type: string
+          description: |-
+            Raw HMAC-SHA256 secret returned once on creation.
+            Store it securely — subsequent GETs do not include it.
+        isActive:
+          type: boolean
+          description: Whether the subscription is currently active.
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO-8601 creation timestamp.
+    WebhookSummary:
+      type: object
+      description: Webhook subscription summary returned by the list endpoint.
+      required: [id, url, events, isActive, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    WebhookListResponse:
+      type: object
+      required: [webhooks]
+      properties:
+        webhooks:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookSummary"
+    WebhookCreateRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: HTTPS endpoint that will receive signed POST requests.
+        events:
+          type: array
+          items:
+            type: string
+          minItems: 1
+          description: At least one event type must be specified.
+        secret:
+          type: string
+          description: |-
+            Optional caller-supplied HMAC-SHA256 signing secret.
+            If omitted the backend generates a cryptographically random one.
   responses:
     UnauthorizedError:
       description: Missing, invalid, revoked, or semantically invalid bearer token.
@@ -3206,5 +3289,188 @@ paths:
                 $ref: "#/components/schemas/GoalsAnalyticsResponse"
         "401":
           $ref: "#/components/responses/UnauthorizedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhooks:
+    post:
+      tags: [Webhooks]
+      summary: Register a webhook subscription
+      description: |-
+        Creates a new webhook subscription for the authenticated user.
+        Returns the subscription record including the raw HMAC-SHA256 signing
+        secret — this is the **only time** the secret is returned in plaintext.
+        The backend stores only its SHA-256 hash.
+
+        Each outbound delivery signs the payload with
+        `X-Amana-Signature: sha256=<hmac>` so the subscriber can verify
+        authenticity. Event types map to the backend's event-emitter topics.
+
+        Error code references: `VALIDATION_ERROR`, `AUTH_ERROR`, `INTERNAL_ERROR`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookCreateRequest"
+      responses:
+        "201":
+          description: Webhook subscription created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookCreatedResponse"
+        "400":
+          description: Request body failed validation (invalid URL, missing events).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppErrorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      tags: [Webhooks]
+      summary: List webhook subscriptions
+      description: |-
+        Returns all webhook subscriptions owned by the authenticated user,
+        ordered by creation date descending. Secrets are not returned.
+
+        Error code references: `AUTH_ERROR`, `INTERNAL_ERROR`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of webhook subscriptions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhooks/{id}:
+    delete:
+      tags: [Webhooks]
+      summary: Delete a webhook subscription
+      description: |-
+        Permanently removes a webhook subscription. The caller must own the
+        subscription (i.e. the subscription's `userId` must match the
+        authenticated user's wallet address). No further deliveries will be
+        attempted after deletion.
+
+        Error code references: `AUTH_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric webhook subscription identifier.
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Webhook deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: string
+                    example: Webhook deleted successfully
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          description: Caller does not own the subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhooks/inbound/{provider}:
+    post:
+      tags: [Webhooks]
+      summary: Receive a signed inbound provider callback
+      description: |-
+        Accepts verified HMAC-signed callbacks from external providers (e.g.
+        payment gateways, KYC services). The request body must be signed with
+        the provider's pre-shared secret registered in `INBOUND_WEBHOOK_SECRETS`.
+
+        The middleware validates:
+        - `X-Amana-Signature` header (HMAC-SHA256 of the raw request body)
+        - `X-Amana-Timestamp` header (replay-protection: rejects payloads older
+          than the configured tolerance window, default 5 minutes)
+
+        A verified payload with no registered handler returns `202 accepted`
+        with `handled: false`; unrecognised providers are rejected with `401`.
+
+        Error code references: `AUTH_ERROR`, `INTERNAL_ERROR`.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          description: Provider name, matched against the secret registry (case-insensitive).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Provider-specific event payload (structure varies by provider).
+              additionalProperties: true
+      responses:
+        "200":
+          description: Payload handled by a registered handler.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider, handled]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  provider:
+                    type: string
+                  handled:
+                    type: boolean
+                    example: true
+        "202":
+          description: Signature verified but no handler registered for this provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider, handled]
+                properties:
+                  status:
+                    type: string
+                    example: accepted
+                  provider:
+                    type: string
+                  handled:
+                    type: boolean
+                    example: false
+        "401":
+          description: Signature verification failed or provider not recognised.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           $ref: "#/components/responses/InternalError"

@@ -7,7 +7,9 @@ in the token, not on anything in the request. They're available on the
 legacy `/wallet` path and under the versioned `/api/v1/wallet` prefix.
 
 For balances of an arbitrary address, or account creation, see the Stellar
-proxy endpoints in [stellar.md](./stellar.md#account-balance).
+proxy endpoints in [stellar.md](./stellar.md#account-balance). For lost
+devices, session revocation, or inaccessible wallet keys, see the
+[wallet recovery guide](../wallet-recovery-guide.md).
 
 ## Token balance
 

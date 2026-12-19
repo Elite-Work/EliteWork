@@ -27,7 +27,9 @@ Builds the create-trade contract call. The buyer is derived from the bearer
 token, not the request body - you cannot create a trade on someone else's
 behalf.
 
-Supports `Idempotency-Key` (see [overview.md](./overview.md#idempotency)).
+Supports `Idempotency-Key` (see [overview.md](./overview.md#idempotency)). For
+resuming an interrupted web or mobile trade draft safely without creating
+duplicates, see [resuming-trade-creation.md](../resuming-trade-creation.md).
 
 **Request body**
 

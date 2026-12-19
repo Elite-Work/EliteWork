@@ -14,6 +14,8 @@ across every endpoint. For endpoint-by-endpoint detail see:
 - [treasury.md](./treasury.md) - treasury balance, config, and admin withdrawals
 - [admin.md](./admin.md) - admin-only endpoints
 - [errors.md](./errors.md) - error code reference
+- [api-versioning.md](../api-versioning.md) - versioned `/api/v1` lanes and deprecation guarantees for web and mobile clients
+- [cooperative-roles-and-permissions.md](../cooperative-roles-and-permissions.md) - cooperative roles, onboarding lifecycle, and API permissions
 
 The machine-readable spec lives at
 [`backend/src/docs/openapi.json`](../../backend/src/docs/openapi.json) /
@@ -21,15 +23,20 @@ The machine-readable spec lives at
 
 ## Base URL
 
-The backend listens on `PORT` (default `4000`), with all routes mounted at
-the root:
+The backend listens on `PORT` (default `4000`). Consumer-facing endpoints are
+mounted on the versioned `/api/v1` lane (recommended) and mirrored at legacy
+root aliases with `Deprecation: true` and `Sunset` headers:
 
 ```
-http://localhost:4000
+http://localhost:4000/api/v1   # Current versioned consumer lane (recommended)
+http://localhost:4000          # Deprecated legacy aliases + unversioned /health and /admin routes
 ```
 
-There is no versioned URL prefix (e.g. no `/v1`) today - all paths in this
-guide are relative to the base URL above.
+Paths in the endpoint guides below are shown relative to the API prefix (for
+example `/trades` resolves to `/api/v1/trades` on the versioned lane). Internal
+operational endpoints (`/health*`, `/admin/*`, `/api/admin/*`) stay
+unversioned. See [api-versioning.md](../api-versioning.md) for web and mobile
+client guarantees, headers, and sunset rules.
 
 ## Authentication
 
@@ -46,6 +53,9 @@ passwords, since the only identity a client has is a Stellar keypair:
    request.
 5. `POST /auth/logout` revokes the current token immediately by adding its
    `jti` to a denylist, instead of waiting for natural expiry.
+
+For lost devices, bulk session revocation, mobile PIN/biometric lockouts, or
+lost wallet keys, see [wallet-recovery-guide.md](../wallet-recovery-guide.md).
 
 ```bash
 curl -X POST http://localhost:4000/auth/challenge \

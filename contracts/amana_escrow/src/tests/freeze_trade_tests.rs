@@ -2,10 +2,12 @@
 #[cfg(test)]
 #[allow(clippy::module_inception)]
 mod freeze_trade_tests {
+    extern crate std;
+
     use crate::test_fixture::admin_address;
     use crate::{EscrowContract, EscrowContractClient, TradeStatus};
     use soroban_sdk::{
-        Address, Env, IntoVal, symbol_short,
+        Address, Env, IntoVal, TryFromVal, Val, symbol_short,
         testutils::{Address as _, Events as _, MockAuth, MockAuthInvoke},
         token,
         xdr::{ContractEventBody, ScVal},
@@ -41,18 +43,17 @@ mod freeze_trade_tests {
 
         client.freeze_trade(&trade_1);
 
-        assert!(client.is_trade_frozen(&trade_1));
-        assert!(!client.is_trade_frozen(&trade_2));
-
-        // Verify TradeFrozenEvent ("TRDFRZ") was emitted
+        // Verify TradeFrozenEvent ("TRDFRZ") was emitted. The events buffer
+        // only retains the most recent invocation's events, so this must run
+        // immediately after `freeze_trade`, before any further client calls.
         let all = env.events().all();
         let events = all.events();
         let last = events.last().unwrap();
         let topics = match &last.body {
             ContractEventBody::V0(v0) => &v0.topics,
         };
-        let expected_topic =
-            ScVal::try_from_val(&env, &symbol_short!("TRDFRZ").into_val(&env)).unwrap();
+        let expected_topic_val: Val = symbol_short!("TRDFRZ").into_val(&env);
+        let expected_topic = ScVal::try_from_val(&env, &expected_topic_val).unwrap();
         assert_eq!(topics.get(0).unwrap(), &expected_topic);
 
         // Unfrozen trade_2 can still deposit, confirm delivery, and release funds

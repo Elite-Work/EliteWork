@@ -2039,7 +2039,7 @@ impl EscrowContract {
         });
 
         Self::record_trade_event(
-            &env,
+            env,
             trade.trade_id,
             "cancelled",
             caller.clone(),

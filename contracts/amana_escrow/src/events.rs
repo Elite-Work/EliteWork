@@ -1,6 +1,5 @@
 use soroban_sdk::{contractevent, Address, Bytes, BytesN, String, Vec};
 use crate::types::*;
-use crate::EVENT_SCHEMA_VERSION;
 
 #[contractevent(topics = ["amana", "initialized"])]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,7 +194,7 @@ pub struct DeadlineExtendedEvent {
 /// This is a separate event rather than extra fields on `DeadlineExtendedEvent`
 /// deliberately: the v1 event shapes are locked by `event_schema_tests.rs` and
 /// consumed by deployed listeners, and the schema policy on
-/// [`EVENT_SCHEMA_VERSION`] admits new event types without disturbing existing
+/// [`crate::EVENT_SCHEMA_VERSION`] admits new event types without disturbing existing
 /// ones. Listeners that want the budget subscribe to `DEDBGT`; listeners that
 /// do not are unaffected.
 #[contractevent(topics = ["DEDBGT"])]
@@ -310,7 +309,7 @@ pub struct AdminClawbackEvent {
 ///
 /// # Schema versioning
 /// This event includes `schema_version` so downstream listeners can detect structural
-/// additions in future releases.  See [`EVENT_SCHEMA_VERSION`] and
+/// additions in future releases.  See [`crate::EVENT_SCHEMA_VERSION`] and
 /// `docs/event-schema-migration-plan.md` for the versioning policy.
 ///
 /// # Safety

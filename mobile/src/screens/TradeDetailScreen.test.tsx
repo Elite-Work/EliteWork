@@ -7,7 +7,7 @@
  * the dispute modal, evidence upload and navigation).
  */
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { ActivityIndicator, Alert, Linking, Share } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Share } from 'react-native';
 import type { AlertButton } from 'react-native';
 
 import TradeDetailScreen from './TradeDetailScreen';
@@ -607,6 +607,103 @@ describe('TradeDetailScreen', () => {
       expect(url).toContain('trade detail');
       expect(url).toContain('Error code: INTERNAL_ERROR');
       expect(url).toContain('Request id: req-77');
+    });
+  });
+
+  describe('receipt sharing edge cases (#440)', () => {
+    it('alerts when the native share sheet cannot be opened', async () => {
+      shareSpy.mockRejectedValueOnce(new Error('share sheet unavailable'));
+      mockStore({ currentTrade: makeTrade({ status: 'COMPLETED' }) });
+      const { getByTestId } = renderScreen();
+
+      await act(async () => {
+        fireEvent.press(getByTestId('trade-share-receipt'));
+      });
+
+      expect(shareSpy).toHaveBeenCalledTimes(1);
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Unable to share',
+        'The share sheet could not be opened.',
+      );
+    });
+  });
+
+  describe('render edge cases (#440)', () => {
+    it('renders the commodity label without a quantity when only commodity is set', () => {
+      mockStore({
+        currentTrade: makeTrade({ commodity: 'Maize', quantity: undefined }),
+      });
+      const { getByText, getAllByText, queryByText } = renderScreen();
+
+      expect(getAllByText('Maize')).toHaveLength(2);
+      expect(getByText('Commodity')).toBeTruthy();
+      expect(queryByText('Quantity')).toBeNull();
+      expect(queryByText('12 tons')).toBeNull();
+    });
+
+    it('offers a retry from the not-found banner for wait-then-retry errors', () => {
+      mockStore({
+        currentTrade: null,
+        errorView: makeView({ action: 'wait_then_retry' }),
+      });
+      const { getByTestId } = renderScreen();
+      expect(fetchTrade).toHaveBeenCalledTimes(1);
+
+      fireEvent.press(getByTestId('admin-error-banner-primary-wait_then_retry'));
+
+      expect(fetchTrade).toHaveBeenCalledTimes(2);
+      expect(fetchTrade).toHaveBeenLastCalledWith(TRADE_ID);
+    });
+  });
+
+  describe('dispute modal lifecycle edge cases (#440)', () => {
+    function openModal() {
+      const utils = renderScreen();
+      fireEvent.press(utils.getByText('⚠️ Initiate Dispute'));
+      return utils;
+    }
+
+    it('closes the modal through the hardware back handler', () => {
+      const { UNSAFE_getByType, queryByText } = openModal();
+      expect(queryByText('Describe the issue with this trade:')).toBeTruthy();
+
+      const modal = UNSAFE_getByType(Modal);
+      act(() => {
+        modal.props.onRequestClose();
+      });
+
+      expect(queryByText('Describe the issue with this trade:')).toBeNull();
+      expect(initiateDispute).not.toHaveBeenCalled();
+    });
+
+    it('shows a spinner in place of Submit while the dispute is in flight', async () => {
+      mockStore({ currentTrade: makeTrade({ status: 'FUNDED' }) });
+      let finish: () => void = () => undefined;
+      initiateDispute.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+
+      const { getByText, getByPlaceholderText, queryByText, UNSAFE_getAllByType } =
+        openModal();
+      fireEvent.changeText(getByPlaceholderText(/Goods arrived damaged/), 'late delivery');
+
+      act(() => {
+        fireEvent.press(getByText('Submit'));
+      });
+
+      expect(queryByText('Submit')).toBeNull();
+      expect(UNSAFE_getAllByType(ActivityIndicator).length).toBeGreaterThan(0);
+      expect(queryByText('Describe the issue with this trade:')).toBeTruthy();
+
+      await act(async () => {
+        finish();
+      });
+
+      await waitFor(() =>
+        expect(queryByText('Describe the issue with this trade:')).toBeNull(),
+      );
     });
   });
 });

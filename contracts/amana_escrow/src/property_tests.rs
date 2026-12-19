@@ -7,7 +7,7 @@
     /// so each generated case is written to `test_snapshots/`; an unseeded
     /// generator rewrote that golden output on every run (#302). Change the
     /// seed deliberately, and commit the regenerated snapshots with it.
-    const PROPERTY_SEED: u64 = 0xA3A7A_5EED;
+    const PROPERTY_SEED: u64 = 0x000A_3A7A_5EED;
 
     /// `QuickCheck` with QuickCheck's default size (100) and [`PROPERTY_SEED`].
     fn seeded_quickcheck() -> QuickCheck {
@@ -17,7 +17,6 @@
     use soroban_sdk::testutils::Address as _;
     use soroban_sdk::{Address, Env, token};
     use std::boxed::Box;
-    use std::vec::Vec;
 
     // -----------------------------------------------------------------------
     // Arbitrary types for property-based testing

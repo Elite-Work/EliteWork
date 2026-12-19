@@ -1,5 +1,4 @@
 use soroban_sdk::{contracttype, Address, BytesN, String, Vec};
-use crate::{DEFAULT_MAX_DEADLINE_EXTENSIONS, DEFAULT_MAX_TOTAL_EXTENSION_SECS};
 
 
 // ---------------------------------------------------------------------------
@@ -65,8 +64,8 @@ pub type Trade = TradeV0;
 ///
 /// Both limits apply together — an extension must satisfy the count cap *and*
 /// the lifetime cap. Stored under `DataKey::ExtensionPolicy`; when absent the
-/// contract falls back to [`DEFAULT_MAX_DEADLINE_EXTENSIONS`] and
-/// [`DEFAULT_MAX_TOTAL_EXTENSION_SECS`], so trades created before this policy
+/// contract falls back to [`crate::DEFAULT_MAX_DEADLINE_EXTENSIONS`] and
+/// [`crate::DEFAULT_MAX_TOTAL_EXTENSION_SECS`], so trades created before this policy
 /// existed are governed by the defaults rather than being uncapped.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]

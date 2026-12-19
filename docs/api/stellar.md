@@ -209,3 +209,7 @@ for converting `sourceAsset` into the trade settlement asset (USDC).
 
 `400` with `{ "error": "Missing sourceAmount or sourceAsset" }` if either
 required parameter is absent.
+
+Before offering path payments from a new local currency, work through
+[country-payment-onboarding.md](../country-payment-onboarding.md): it covers the
+liquidity, cash-out and compliance checks a country needs first.

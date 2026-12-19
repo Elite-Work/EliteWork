@@ -50,6 +50,63 @@ export interface AuthRequest extends Request {
   user?: JWTPayload;
 }
 
+export interface ParsedAuthChallenge {
+  walletAddress: string;
+  network: string;
+  nonce: string;
+}
+
+const AUTH_CHALLENGE_HEADER = "Amana authentication request";
+const CHALLENGE_NONCE_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+
+/** Active Stellar network, normalized the same way as the env schema. */
+export function getCurrentAuthNetwork(): "mainnet" | "testnet" {
+  const raw = process.env.STELLAR_NETWORK ?? env.STELLAR_NETWORK ?? "testnet";
+  return String(raw).toLowerCase() === "mainnet" ? "mainnet" : "testnet";
+}
+
+export function formatAuthChallenge(
+  walletAddress: string,
+  network: string,
+  nonce: string,
+): string {
+  return [
+    AUTH_CHALLENGE_HEADER,
+    `Wallet: ${walletAddress.toLowerCase()}`,
+    `Network: ${network}`,
+    `Nonce: ${nonce}`,
+  ].join("\n");
+}
+
+/**
+ * Parses a generated challenge into its wallet/network/nonce parts. Returns
+ * null for anything that was not produced by formatAuthChallenge, so
+ * verification fails closed instead of accepting an unbound/plain challenge.
+ */
+export function parseAuthChallenge(value: string): ParsedAuthChallenge | null {
+  if (typeof value !== "string") return null;
+  const lines = value.split("\n");
+  if (lines.length !== 4) return null;
+  if (lines[0] !== AUTH_CHALLENGE_HEADER) return null;
+  const walletMatch = /^Wallet: ([a-z0-9]+)$/.exec(lines[1]);
+  const networkMatch = /^Network: (mainnet|testnet)$/.exec(lines[2]);
+  const nonceMatch = /^Nonce: ([A-Za-z0-9_-]+)$/.exec(lines[3]);
+  if (!walletMatch || !networkMatch || !nonceMatch) return null;
+  if (!CHALLENGE_NONCE_PATTERN.test(nonceMatch[1])) return null;
+  return {
+    walletAddress: walletMatch[1],
+    network: networkMatch[1],
+    nonce: nonceMatch[1],
+  };
+}
+
+export interface AuthVerifyOptions {
+  /** Optional client-supplied nonce; when present it must match the stored challenge. */
+  nonce?: string;
+  /** Optional client-supplied network; when present it must match the stored challenge. */
+  network?: string;
+}
+
 export class AuthService {
   static async generateChallenge(walletAddress: string): Promise<string> {
     if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
@@ -57,7 +114,9 @@ export class AuthService {
     }
 
     try {
-      const challenge = crypto.randomBytes(32).toString('base64url');
+      const network = getCurrentAuthNetwork();
+      const nonce = crypto.randomBytes(32).toString('base64url');
+      const challenge = formatAuthChallenge(walletAddress, network, nonce);
       const key = `${CHALLENGE_PREFIX}${walletAddress.toLowerCase()}`;
 
       await redis.set(key, challenge, 'EX', CHALLENGE_TTL);
@@ -68,7 +127,11 @@ export class AuthService {
     }
   }
 
-  static async verifySignatureAndIssueJWT(walletAddress: string, signedChallenge: string): Promise<string> {
+  static async verifySignatureAndIssueJWT(
+    walletAddress: string,
+    signedChallenge: string,
+    options: AuthVerifyOptions = {},
+  ): Promise<string> {
     const identity = walletAddress.toLowerCase();
     const failureKey = `${AUTH_FAILURE_PREFIX}${identity}`;
 
@@ -82,8 +145,10 @@ export class AuthService {
 
       const key = `${CHALLENGE_PREFIX}${identity}`;
       // Prefer atomic consumption in Redis; the fallback keeps lightweight test
-      // and local Redis doubles compatible.
-      const challenge = typeof (redis as any).getdel === 'function'
+      // and local Redis doubles compatible. In the fallback we delete right
+      // after reading so every challenge is one-time even on a failed attempt.
+      const hasGetdel = typeof (redis as any).getdel === 'function';
+      const challenge = hasGetdel
         ? await (redis as any).getdel(key)
         : await redis.get(key);
 
@@ -91,11 +156,32 @@ export class AuthService {
         throw new AppError(ErrorCode.AUTH_ERROR, 'Challenge expired or invalid. Request new challenge.', 401);
       }
 
-      if (typeof (redis as any).getdel !== 'function') {
+      if (!hasGetdel) {
         const failures = Number.parseInt((await redis.get(failureKey)) ?? '0', 10);
         if (Number.isFinite(failures) && failures >= AUTH_LOCKOUT_THRESHOLD) {
+          await redis.del(key);
           throw new AppError(ErrorCode.AUTH_ERROR, 'Too many failed verification attempts; try again later', 429);
         }
+        await redis.del(key);
+      }
+
+      const parsed = parseAuthChallenge(challenge as string);
+      if (!parsed) {
+        throw new AppError(ErrorCode.AUTH_ERROR, 'Challenge expired or invalid. Request new challenge.', 401);
+      }
+
+      const activeNetwork = getCurrentAuthNetwork();
+      if (parsed.network !== activeNetwork) {
+        throw new AppError(ErrorCode.AUTH_ERROR, 'Challenge network mismatch', 401);
+      }
+      if (parsed.walletAddress !== identity) {
+        throw new AppError(ErrorCode.AUTH_ERROR, 'Challenge wallet mismatch', 401);
+      }
+      if (options.network !== undefined && options.network.trim().toLowerCase() !== parsed.network) {
+        throw new AppError(ErrorCode.AUTH_ERROR, 'Challenge network mismatch', 401);
+      }
+      if (options.nonce !== undefined && options.nonce.trim() !== parsed.nonce) {
+        throw new AppError(ErrorCode.AUTH_ERROR, 'Challenge nonce mismatch', 401);
       }
 
       const publicKey = Keypair.fromPublicKey(walletAddress);
@@ -110,9 +196,6 @@ export class AuthService {
       }
 
       if (!isValid) {
-        if (typeof (redis as any).getdel !== 'function') {
-          await redis.del(key);
-        }
         const currentFailures = Number.parseInt((await redis.get(failureKey)) ?? '0', 10);
         const nextFailures = Number.isFinite(currentFailures) ? currentFailures + 1 : 1;
         await redis.set(
@@ -124,10 +207,7 @@ export class AuthService {
         throw new AppError(ErrorCode.AUTH_ERROR, 'Invalid signature', 401);
       }
 
-      if (typeof (redis as any).getdel !== 'function') {
-        await redis.del(key);
-      }
-      if (typeof (redis as any).getdel === 'function') {
+      if (hasGetdel) {
         await redis.del(failureKey);
       } else {
         await redis.set(failureKey, '0', 'EX', 1);

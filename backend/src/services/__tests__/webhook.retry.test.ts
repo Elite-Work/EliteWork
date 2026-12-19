@@ -18,6 +18,7 @@ describe("WebhookService retry-on-failure with exponential backoff", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.WEBHOOK_EGRESS_ALLOWLIST = "hooks.example.com";
     mockFetch = jest.fn();
     global.fetch = mockFetch as unknown as typeof fetch;
     prisma.webhookSubscription.findMany.mockResolvedValue([]);
@@ -25,6 +26,7 @@ describe("WebhookService retry-on-failure with exponential backoff", () => {
 
   afterAll(() => {
     global.fetch = originalFetch;
+    delete process.env.WEBHOOK_EGRESS_ALLOWLIST;
   });
 
   describe("calculateBackoffDelay", () => {
@@ -137,7 +139,7 @@ describe("WebhookService retry-on-failure with exponential backoff", () => {
         expect.objectContaining({
           tradeId: "trade-303",
           status: TradeStatus.DISPUTED,
-          webhookUrl: "https://hooks.example.com/amana",
+          webhookHost: "hooks.example.com",
           attemptsExhausted: 3,
           finalFailure: true,
           error: networkError,

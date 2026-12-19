@@ -388,6 +388,22 @@ newest first. Backs the admin action history panel in the frontend.
 }
 ```
 
+## Administrator access to participant PII
+
+Administrator privacy routes (`GET /admin/privacy/users/:walletAddress/export`
+and `DELETE /admin/privacy/users/:walletAddress`) require an explicit reason
+code on every call, supplied as `reasonCode` in the request body, as a query
+parameter, or in the `X-Admin-Reason-Code` header. The code must be one of the
+values in `ADMIN_REASON_CODES` (including `PII_ACCESS`, `PII_EXPORT`,
+`PII_ERASURE`). Missing or invalid codes get `400` before any participant data
+is read or changed.
+
+Before processing, the server writes an `AdminActionAudit` row with action
+`ADMIN_PII_ACCESS`, actor wallet, target participant reference and the reason
+code/operation in `note`. If that audit write fails, the request fails closed
+with `500` and no PII is returned. Structured logs include a hashed target
+reference and reason code, never the raw participant data.
+
 ## Batch trade status updates
 
 `POST /admin/trades/batch/status`

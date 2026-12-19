@@ -3,6 +3,20 @@ import { env } from "../config/env";
 import { appLogger } from "../middleware/logger";
 import { prisma } from "../lib/db";
 import { TradeStatus } from "@prisma/client";
+import { validateWebhookDestination, webhookLogHost } from "../lib/webhookEgressPolicy";
+
+/** Equal-jitter exponential backoff used by the retry tests and webhook workers. */
+export function computeWebhookBackoffMs(
+  attempt: number,
+  baseMs: number,
+  maxMs: number,
+  random: () => number = Math.random,
+): number {
+  const normalized = Math.max(1, attempt);
+  const capped = Math.min(baseMs * 2 ** (normalized - 1), maxMs);
+  const half = capped / 2;
+  return Math.max(1, Math.round(half + random() * half));
+}
 
 export interface WebhookPayload {
   event: string;
@@ -30,6 +44,9 @@ export interface WebhookRetryOptions {
   sleepFn?: (ms: number) => Promise<void>;
   /** Optional custom random generator in [0, 1) for deterministic jitter testing. */
   randomFn?: () => number;
+  /** Legacy aliases kept for existing callers/tests. */
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 }
 
 export class WebhookService {
@@ -50,8 +67,10 @@ export class WebhookService {
     this.retryMaxMs = Math.max(this.retryBaseMs, options.retryMaxMs ?? env.WEBHOOK_RETRY_MAX_MS);
     this.jitterFactor = Math.min(1, Math.max(0, options.jitterFactor ?? 0.25));
     this.sleepFn =
-      options.sleepFn ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
-    this.randomFn = options.randomFn ?? Math.random;
+      options.sleepFn ??
+      options.sleep ??
+      ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.randomFn = options.randomFn ?? options.random ?? Math.random;
   }
 
   /**
@@ -133,6 +152,22 @@ export class WebhookService {
   ): Promise<void> {
     let lastError: unknown = null;
     let lastStatusCode: number | undefined;
+    const destination = validateWebhookDestination(target.url);
+    if (!destination.allowed) {
+      appLogger.warn(
+        {
+          tradeId,
+          status,
+          webhookHost: webhookLogHost(target.url),
+          subscriptionId: target.subscriptionId,
+          reason: destination.reason,
+        },
+        "Webhook delivery blocked by egress policy",
+      );
+      return;
+    }
+    const safeUrl = destination.url;
+    const webhookHost = destination.hostname;
 
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       try {
@@ -140,7 +175,7 @@ export class WebhookService {
           ? crypto.createHmac("sha256", target.secret).update(body).digest("hex")
           : undefined;
 
-        const response = await fetch(target.url, {
+        const response = await fetch(safeUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -148,6 +183,8 @@ export class WebhookService {
             ...(signature ? { "X-Webhook-Signature": signature } : {}),
           },
           body,
+          // Never follow redirects: a redirect could escape the egress allowlist.
+          redirect: "manual",
         });
 
         if (response.ok) {
@@ -155,7 +192,7 @@ export class WebhookService {
             {
               tradeId,
               status,
-              webhookUrl: target.url,
+              webhookHost,
               subscriptionId: target.subscriptionId,
               attempt,
             },
@@ -170,7 +207,7 @@ export class WebhookService {
           {
             tradeId,
             status,
-            webhookUrl: target.url,
+            webhookHost,
             subscriptionId: target.subscriptionId,
             statusCode: response.status,
             attempt,
@@ -185,7 +222,7 @@ export class WebhookService {
             {
               tradeId,
               status,
-              webhookUrl: target.url,
+              webhookHost,
               subscriptionId: target.subscriptionId,
               statusCode: response.status,
               attempt,
@@ -204,7 +241,7 @@ export class WebhookService {
           {
             tradeId,
             status,
-            webhookUrl: target.url,
+            webhookHost,
             subscriptionId: target.subscriptionId,
             attempt,
             maxAttempts: this.maxAttempts,
@@ -220,7 +257,7 @@ export class WebhookService {
           {
             tradeId,
             status,
-            webhookUrl: target.url,
+            webhookHost,
             subscriptionId: target.subscriptionId,
             attempt,
             nextAttempt: attempt + 1,
@@ -236,7 +273,7 @@ export class WebhookService {
       {
         tradeId,
         status,
-        webhookUrl: target.url,
+        webhookHost,
         subscriptionId: target.subscriptionId,
         attemptsExhausted: this.maxAttempts,
         lastStatusCode,

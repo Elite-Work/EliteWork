@@ -54,6 +54,9 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       backend_code: ${{ steps.filter.outputs.backend_code }}
       mobile: ${{ steps.filter.outputs.mobile }}
+      mobile_deep_links: ${{ steps.filter.outputs.mobile_deep_links }}
+      mobile_release_config: ${{ steps.filter.outputs.mobile_release_config }}
+      openapi_clients: ${{ steps.filter.outputs.openapi_clients }}
       contracts: ${{ steps.filter.outputs.contracts }}
     steps:
       - name: Checkout
@@ -96,6 +99,22 @@ jobs:
             mobile:
               - 'mobile/**'
               - 'mobile/pnpm-lock.yaml'
+            mobile_deep_links:
+              - 'mobile/**'
+              - 'frontend/public/.well-known/**'
+              - 'frontend/src/lib/links.ts'
+              - 'scripts/check-mobile-notification-deep-links.mjs'
+            mobile_release_config:
+              - 'mobile/**'
+              - 'scripts/check-mobile-release-network-config.mjs'
+              - '.github/workflows/**'
+            openapi_clients:
+              - 'backend/src/docs/openapi.json'
+              - 'backend/src/docs/openapi.yaml'
+              - 'frontend/src/lib/api/generated/**'
+              - 'mobile/src/api/generated/**'
+              - 'scripts/codegen-api-clients.mjs'
+              - 'scripts/check-openapi-client-drift.mjs'
             contracts:
               - 'contracts/**'
               - 'schemas/events/**'
@@ -573,9 +592,95 @@ jobs:
         if: needs.changes.outputs.mobile == 'true'
         run: pnpm test
 
+      # Issue #826 — validate notification deep links across iOS and Android
+      - name: Check notification deep links (iOS & Android)
+        if: needs.changes.outputs.mobile == 'true'
+        run: node ../scripts/check-mobile-notification-deep-links.mjs
+
+      # Issue #828 — verify mobile release network config guard and release profiles
+      - name: Check mobile release network configuration
+        if: needs.changes.outputs.mobile == 'true'
+        run: node ../scripts/check-mobile-release-network-config.mjs
+
       - name: Skip note (no mobile changes)
         if: needs.changes.outputs.mobile != 'true'
         run: echo "No mobile file changes detected, required gate passed."
+
+  # Issue #826 — deterministic notification deep-link verification across all
+  # supported mobile platforms (iOS & Android), triggered for mobile, web
+  # association (.well-known), and shared links changes without emulators or
+  # push credentials.
+  mobile-notification-deep-links:
+    name: Mobile Notification Deep Links (iOS & Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, scripts-tests]
+    if: needs.changes.outputs.mobile_deep_links == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate notification deep links across supported platforms
+        run: node scripts/check-mobile-notification-deep-links.mjs
+
+  # Issue #828 — fails mobile release builds when non-production network config
+  # (Stellar testnet/futurenet, localhost/cleartext/staging API, or E2E bypass)
+  # is selected, without requiring production secrets.
+  mobile-release-network-config:
+    name: Mobile Release Network Config Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, scripts-tests]
+    if: needs.changes.outputs.mobile_release_config == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check repository mobile release network config contract
+        run: node scripts/check-mobile-release-network-config.mjs
+
+      - name: Verify release mode rejects non-production config and accepts mainnet config
+        run: |
+          EXPO_PUBLIC_STELLAR_NETWORK=public \
+          EXPO_PUBLIC_API_URL=https://api.amanavault.app \
+            node scripts/check-mobile-release-network-config.mjs --release
+
+          if EXPO_PUBLIC_STELLAR_NETWORK=testnet \
+             EXPO_PUBLIC_API_URL=http://localhost:4000 \
+             node scripts/check-mobile-release-network-config.mjs --release; then
+            echo "::error::Expected mobile release config guard to reject testnet/localhost config"
+            exit 1
+          fi
+
+  # Issue #830 — verify generated frontend and mobile API clients match the
+  # canonical OpenAPI specification (`backend/src/docs/openapi.json`).
+  openapi-client-drift:
+    name: OpenAPI Generated Client Drift Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, scripts-tests]
+    if: needs.changes.outputs.openapi_clients == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check generated API clients match OpenAPI source
+        run: node scripts/check-openapi-client-drift.mjs
 
   mobile-e2e-ios:
     name: Mobile E2E Smoke — iOS

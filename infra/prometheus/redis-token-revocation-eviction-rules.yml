@@ -1,0 +1,86 @@
+# redis-token-revocation-eviction-rules.yml
+#
+# Alerts when Redis approaches memory saturation or begins evicting keys,
+# threatening JWT token-revocation denylist entries (`revoked_jti:*`),
+# token generations (`token_version:*`), and admin sessions (`admin_session:*`).
+#
+# Privacy: series carry only infrastructure labels (policy, level, instance)
+# and never include participant identifiers, JTIs, or token payloads.
+#
+# Runbook: docs/runbooks/redis-token-revocation-eviction.md
+
+groups:
+  - name: redis_token_revocation_eviction_recorded
+    interval: 30s
+    rules:
+      # Redis memory utilization ratio across redis_exporter and app-level samples.
+      - record: redis:memory_utilization:ratio
+        expr: |
+          max(
+            (redis_memory_used_bytes / clamp_min(redis_memory_max_bytes, 1))
+              and (redis_memory_max_bytes > 0)
+            or histogram_quantile(
+              0.95,
+              sum(rate(redis_token_revocation_memory_utilization_ratio_bucket[5m])) by (le)
+            )
+          ) or vector(0)
+
+      # Rate of evicted Redis keys per second over a 5m window.
+      - record: redis:evicted_keys:rate5m
+        expr: |
+          sum(rate(redis_evicted_keys_total[5m])) or vector(0)
+
+      # Rate of critical or warning revocation-pressure evaluations over 5m.
+      - record: redis:token_revocation_pressure_events:rate5m
+        expr: |
+          sum(rate(redis_token_revocation_eviction_pressure_total{level=~"warning|critical"}[5m]))
+            or vector(0)
+
+  - name: redis_token_revocation_eviction_alerts
+    rules:
+      - alert: RedisTokenRevocationMemoryWarning
+        expr: |
+          redis:memory_utilization:ratio >= 0.75
+        for: 5m
+        labels:
+          severity: ticket
+          owner: security-platform-oncall
+          runbook: docs/runbooks/redis-token-revocation-eviction.md
+        annotations:
+          summary: "Redis memory utilization >= 75% threatens token-revocation denylist capacity"
+          description: >-
+            Redis memory utilization is {{ printf "%.1f%%" (mul $value 100) }}
+            (>= 75% warning threshold). Audit keyspace growth and verify
+            maxmemory-policy is noeviction before revocations are evicted.
+
+      - alert: RedisTokenRevocationMemoryCritical
+        expr: |
+          redis:memory_utilization:ratio >= 0.88
+        for: 2m
+        labels:
+          severity: page
+          owner: security-platform-oncall
+          runbook: docs/runbooks/redis-token-revocation-eviction.md
+        annotations:
+          summary: "Critical Redis memory saturation (>= 88%) puts token-revocation entries at imminent risk"
+          description: >-
+            Redis memory utilization reached {{ printf "%.1f%%" (mul $value 100) }}
+            (>= 88% critical threshold). Follow
+            docs/runbooks/redis-token-revocation-eviction.md immediately.
+
+      - alert: RedisTokenRevocationEvictionDetected
+        expr: |
+          redis:evicted_keys:rate5m > 0
+            or sum(rate(redis_token_revocation_eviction_pressure_total{level="critical"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: page
+          owner: security-platform-oncall
+          runbook: docs/runbooks/redis-token-revocation-eviction.md
+        annotations:
+          summary: "Redis key eviction detected — revoked JWTs may become replayable"
+          description: >-
+            Redis reported key evictions or critical revocation-pressure events
+            ({{ printf "%.3f" $value }}/s). Evicting revoked_jti:* keys allows
+            revoked tokens to pass validation. Follow
+            docs/runbooks/redis-token-revocation-eviction.md immediately.

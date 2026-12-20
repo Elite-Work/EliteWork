@@ -969,3 +969,244 @@ export function recordPathPaymentSlippageCheck(
     recordQuoteDeviation(sourceAsset, safeDeviation);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Redis token-revocation eviction pressure metrics (#844)
+//
+// Monitors Redis memory saturation and eviction pressure protecting
+// `revoked_jti:*`, `token_version:*`, and `admin_session:*` security keys.
+// Labels carry only normalized eviction policy and pressure level; never JTIs,
+// wallet addresses, or token payloads.
+// ---------------------------------------------------------------------------
+
+export const REDIS_REVOCATION_MEMORY_WARNING_RATIO = 0.75;
+export const REDIS_REVOCATION_MEMORY_CRITICAL_RATIO = 0.88;
+export const REDIS_REVOCATION_UNSAFE_POLICY_MEMORY_WARNING_RATIO = 0.65;
+export const REDIS_REVOCATION_ENTRIES_WARNING_COUNT = 50_000;
+
+export type RedisEvictionPolicy =
+  | "noeviction"
+  | "volatile-lru"
+  | "allkeys-lru"
+  | "volatile-lfu"
+  | "allkeys-lfu"
+  | "volatile-random"
+  | "allkeys-random"
+  | "volatile-ttl"
+  | "unknown";
+
+export type RedisRevocationPressureLevel = "ok" | "warning" | "critical";
+
+export interface RedisRevocationPressureSample {
+  /** Redis used_memory / maxmemory ratio in [0, 1]. */
+  memoryUtilizationRatio: number;
+  /** Number of keys evicted since the previous sample (0 if none). */
+  evictedKeysDelta: number;
+  /** Approximate count of active revocation / session security entries. */
+  revokedEntryCount: number;
+  /** Configured Redis maxmemory-policy string. */
+  evictionPolicy: string;
+}
+
+export interface RedisRevocationPressureEvaluation {
+  level: RedisRevocationPressureLevel;
+  policy: RedisEvictionPolicy;
+  memoryUtilizationRatio: number;
+  evictedKeysDelta: number;
+  revokedEntryCount: number;
+  reason: string;
+}
+
+export interface RedisRevocationMetricsRecorder {
+  recordRedisRevocationPressure(evaluation: RedisRevocationPressureEvaluation): void;
+}
+
+const KNOWN_REDIS_EVICTION_POLICIES: ReadonlySet<RedisEvictionPolicy> = new Set([
+  "noeviction",
+  "volatile-lru",
+  "allkeys-lru",
+  "volatile-lfu",
+  "allkeys-lfu",
+  "volatile-random",
+  "allkeys-random",
+  "volatile-ttl",
+]);
+
+let customRedisRevocationRecorder: RedisRevocationMetricsRecorder | null = null;
+let redisRevocationMemoryHistogram: Histogram | undefined;
+let redisRevocationEntriesHistogram: Histogram | undefined;
+let redisRevocationPressureCounter: Counter | undefined;
+
+export function __setRedisRevocationRecorderForTests(
+  recorder: RedisRevocationMetricsRecorder | null,
+): void {
+  customRedisRevocationRecorder = recorder;
+}
+
+export function __resetRedisRevocationMetricsForTests(): void {
+  customRedisRevocationRecorder = null;
+  redisRevocationMemoryHistogram = undefined;
+  redisRevocationEntriesHistogram = undefined;
+  redisRevocationPressureCounter = undefined;
+}
+
+export function normalizeRedisEvictionPolicy(raw: string): RedisEvictionPolicy {
+  const normalized = raw.trim().toLowerCase() as RedisEvictionPolicy;
+  return KNOWN_REDIS_EVICTION_POLICIES.has(normalized) ? normalized : "unknown";
+}
+
+export function evaluateRedisRevocationPressure(
+  sample: RedisRevocationPressureSample,
+): RedisRevocationPressureEvaluation {
+  const policy = normalizeRedisEvictionPolicy(sample.evictionPolicy);
+  const memoryUtilizationRatio = Number.isFinite(sample.memoryUtilizationRatio)
+    ? Math.min(1, Math.max(0, sample.memoryUtilizationRatio))
+    : 0;
+  const evictedKeysDelta =
+    Number.isFinite(sample.evictedKeysDelta) && sample.evictedKeysDelta > 0
+      ? Math.floor(sample.evictedKeysDelta)
+      : 0;
+  const revokedEntryCount =
+    Number.isFinite(sample.revokedEntryCount) && sample.revokedEntryCount > 0
+      ? Math.floor(sample.revokedEntryCount)
+      : 0;
+
+  if (evictedKeysDelta > 0 && revokedEntryCount > 0) {
+    return {
+      level: "critical",
+      policy,
+      memoryUtilizationRatio,
+      evictedKeysDelta,
+      revokedEntryCount,
+      reason: "evictions_detected_with_active_revocations",
+    };
+  }
+
+  if (memoryUtilizationRatio >= REDIS_REVOCATION_MEMORY_CRITICAL_RATIO) {
+    return {
+      level: "critical",
+      policy,
+      memoryUtilizationRatio,
+      evictedKeysDelta,
+      revokedEntryCount,
+      reason: "memory_utilization_critical",
+    };
+  }
+
+  const isEvictingPolicy = policy !== "noeviction" && policy !== "unknown";
+  if (
+    isEvictingPolicy &&
+    memoryUtilizationRatio >= REDIS_REVOCATION_UNSAFE_POLICY_MEMORY_WARNING_RATIO
+  ) {
+    return {
+      level: "warning",
+      policy,
+      memoryUtilizationRatio,
+      evictedKeysDelta,
+      revokedEntryCount,
+      reason: "unsafe_eviction_policy_under_memory_pressure",
+    };
+  }
+
+  if (memoryUtilizationRatio >= REDIS_REVOCATION_MEMORY_WARNING_RATIO) {
+    return {
+      level: "warning",
+      policy,
+      memoryUtilizationRatio,
+      evictedKeysDelta,
+      revokedEntryCount,
+      reason: "memory_utilization_warning",
+    };
+  }
+
+  if (revokedEntryCount >= REDIS_REVOCATION_ENTRIES_WARNING_COUNT) {
+    return {
+      level: "warning",
+      policy,
+      memoryUtilizationRatio,
+      evictedKeysDelta,
+      revokedEntryCount,
+      reason: "revocation_entry_count_high",
+    };
+  }
+
+  return {
+    level: "ok",
+    policy,
+    memoryUtilizationRatio,
+    evictedKeysDelta,
+    revokedEntryCount,
+    reason: "healthy",
+  };
+}
+
+function getRedisRevocationMemoryHistogram(): Histogram {
+  if (!redisRevocationMemoryHistogram) {
+    redisRevocationMemoryHistogram = getMeter().createHistogram(
+      "redis_token_revocation_memory_utilization_ratio",
+      {
+        description:
+          "Redis memory utilization ratio (used/max) sampled for token-revocation eviction protection.",
+        unit: "1",
+        advice: {
+          explicitBucketBoundaries: [0.25, 0.5, 0.65, 0.75, 0.85, 0.88, 0.95, 1.0],
+        },
+      },
+    );
+  }
+  return redisRevocationMemoryHistogram;
+}
+
+function getRedisRevocationEntriesHistogram(): Histogram {
+  if (!redisRevocationEntriesHistogram) {
+    redisRevocationEntriesHistogram = getMeter().createHistogram(
+      "redis_token_revocation_active_entries",
+      {
+        description:
+          "Approximate count of active token-revocation entries stored in Redis.",
+        unit: "1",
+        advice: {
+          explicitBucketBoundaries: [100, 1000, 5000, 10000, 25000, 50000, 100000],
+        },
+      },
+    );
+  }
+  return redisRevocationEntriesHistogram;
+}
+
+function getRedisRevocationPressureCounter(): Counter {
+  if (!redisRevocationPressureCounter) {
+    redisRevocationPressureCounter = getMeter().createCounter(
+      "redis_token_revocation_eviction_pressure_total",
+      {
+        description:
+          "Token-revocation eviction pressure evaluations labelled by severity level and Redis eviction policy.",
+      },
+    );
+  }
+  return redisRevocationPressureCounter;
+}
+
+export function recordRedisRevocationPressure(
+  sample: RedisRevocationPressureSample,
+): RedisRevocationPressureEvaluation {
+  const evaluation = evaluateRedisRevocationPressure(sample);
+
+  if (customRedisRevocationRecorder) {
+    customRedisRevocationRecorder.recordRedisRevocationPressure(evaluation);
+    return evaluation;
+  }
+
+  getRedisRevocationMemoryHistogram().record(evaluation.memoryUtilizationRatio, {
+    policy: evaluation.policy,
+  });
+  getRedisRevocationEntriesHistogram().record(evaluation.revokedEntryCount, {
+    policy: evaluation.policy,
+  });
+  getRedisRevocationPressureCounter().add(1, {
+    level: evaluation.level,
+    policy: evaluation.policy,
+  });
+
+  return evaluation;
+}

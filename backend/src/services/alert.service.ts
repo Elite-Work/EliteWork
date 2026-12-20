@@ -7,6 +7,7 @@ export type AlertType =
   | "db_connection_failure"
   | "db_pool_saturation"
   | "redis_connection_failure"
+  | "redis_token_revocation_eviction_pressure"
   | "cache_unavailable"
   | "reconciliation_drift_warning"
   | "reconciliation_drift_critical"

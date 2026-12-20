@@ -5,24 +5,33 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   ScrollView,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import apiClient from '../api/client';
 import { useAuthStore } from '../stores/authStore';
+import {
+  captureEvidence,
+  pickEvidenceFromLibrary,
+} from '../services/cameraCapture.service';
+import type {
+  CaptureResult,
+  CapturedMedia,
+  EvidenceMediaType,
+  EvidenceSource,
+  PermissionOutcome,
+} from '../services/cameraCapture.service';
 
 type Props = StackScreenProps<RootStackParamList, 'EvidenceCapture'>;
 
-type MediaType = 'video' | 'photo';
 type UploadState = 'idle' | 'captured' | 'uploading' | 'done' | 'error';
 
-interface CapturedMedia {
-  type: MediaType;
-  uri: string;
-  name: string;
+interface PermissionFallback {
+  source: EvidenceSource;
+  permission: PermissionOutcome;
 }
 
 export default function EvidenceCaptureScreen({ route, navigation }: Props) {
@@ -30,33 +39,54 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
   const insets = useSafeAreaInsets();
   const { token } = useAuthStore();
 
-  const [selectedType, setSelectedType] = useState<MediaType>('video');
+  const [selectedType, setSelectedType] = useState<EvidenceMediaType>('video');
   const [captured, setCaptured] = useState<CapturedMedia | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>('idle');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [permissionFallback, setPermissionFallback] = useState<PermissionFallback | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
 
-  // In a production build this would call expo-image-picker or expo-camera.
-  // Those packages are not yet installed; this placeholder simulates the capture step.
-  const handleCapture = () => {
-    Alert.alert(
-      selectedType === 'video' ? 'Record Video' : 'Take Photo',
-      'In a production build this opens the device camera. For now, a placeholder file is used.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Simulate Capture',
-          onPress: () => {
-            const ext = selectedType === 'video' ? 'mp4' : 'jpg';
-            setCaptured({
-              type: selectedType,
-              uri: `file://simulated-evidence-${Date.now()}.${ext}`,
-              name: `evidence-${tradeId}-${Date.now()}.${ext}`,
-            });
-            setUploadState('captured');
-          },
-        },
-      ]
-    );
+  const applyCaptureResult = (result: CaptureResult) => {
+    if (result.status === 'captured') {
+      setCaptured(result.media);
+      setPermissionFallback(null);
+      setCaptureError(null);
+      setUploadState('captured');
+      return;
+    }
+    if (result.status === 'permission-denied') {
+      setPermissionFallback({
+        source: result.source,
+        permission: result.permission,
+      });
+      setUploadState('idle');
+      return;
+    }
+    if (result.status === 'error') {
+      setCaptureError(result.message);
+      setUploadState('idle');
+    }
+    // A cancelled picker leaves the current state untouched.
+  };
+
+  const handleCapture = async () => {
+    setCaptureError(null);
+    setPermissionFallback(null);
+    applyCaptureResult(await captureEvidence(selectedType));
+  };
+
+  const handleLibraryFallback = async () => {
+    setCaptureError(null);
+    setPermissionFallback(null);
+    applyCaptureResult(await pickEvidenceFromLibrary(selectedType));
+  };
+
+  const handleOpenSettings = () => {
+    Linking.openSettings().catch(() => {
+      setCaptureError(
+        'Could not open device settings. Open Settings manually and allow camera access for Amana.',
+      );
+    });
   };
 
   const handleUpload = async () => {
@@ -70,7 +100,7 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
       formData.append('file', {
         uri: captured.uri,
         name: captured.name,
-        type: captured.type === 'video' ? 'video/mp4' : 'image/jpeg',
+        type: captured.mimeType,
       } as unknown as Blob);
       formData.append('tradeId', tradeId);
       formData.append('mediaType', captured.type);
@@ -94,7 +124,23 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
     setCaptured(null);
     setUploadState('idle');
     setUploadError(null);
+    setPermissionFallback(null);
+    setCaptureError(null);
   };
+
+  const fallbackTitle =
+    permissionFallback?.source === 'library'
+      ? 'Photo library access needed'
+      : permissionFallback?.permission === 'blocked'
+        ? 'Camera access is blocked'
+        : 'Camera permission needed';
+
+  const fallbackBody =
+    permissionFallback?.source === 'library'
+      ? 'Amana needs access to your photo library to attach proof of delivery. Allow access or open Settings to enable it.'
+      : permissionFallback?.permission === 'blocked'
+        ? 'Camera access is turned off for Amana. Open Settings to allow the camera, or choose an existing photo or video from your library.'
+        : 'Amana needs camera access to capture proof of delivery. Allow access when prompted, or choose an existing photo or video from your library.';
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -141,7 +187,7 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Evidence Type</Text>
               <View style={styles.typeRow}>
-                {(['video', 'photo'] as MediaType[]).map((t) => (
+                {(['video', 'photo'] as EvidenceMediaType[]).map((t) => (
                   <TouchableOpacity
                     key={t}
                     style={[styles.typeBtn, selectedType === t && styles.typeBtnActive]}
@@ -175,7 +221,13 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
               {/* Capture preview / placeholder */}
               <TouchableOpacity
                 style={[styles.captureArea, captured && styles.captureAreaDone]}
-                onPress={uploadState === 'idle' || uploadState === 'error' ? handleCapture : undefined}
+                onPress={
+                  uploadState === 'idle' || uploadState === 'error'
+                    ? () => {
+                        void handleCapture();
+                      }
+                    : undefined
+                }
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel={
@@ -219,6 +271,96 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
                 </TouchableOpacity>
               )}
             </View>
+
+            {/* Camera permission / capture fallback */}
+            {permissionFallback && (
+              <View
+                style={styles.fallbackCard}
+                accessibilityRole="alert"
+                accessibilityLiveRegion="assertive"
+              >
+                <Text style={styles.fallbackTitle}>{fallbackTitle}</Text>
+                <Text style={styles.fallbackBody}>{fallbackBody}</Text>
+                {permissionFallback.permission !== 'blocked' &&
+                  (permissionFallback.source === 'camera' ? (
+                    <TouchableOpacity
+                      style={styles.fallbackPrimaryBtn}
+                      onPress={() => {
+                        void handleCapture();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Allow camera access"
+                    >
+                      <Text style={styles.fallbackPrimaryText}>Allow Camera Access</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.fallbackPrimaryBtn}
+                      onPress={() => {
+                        void handleLibraryFallback();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Allow photo library access"
+                    >
+                      <Text style={styles.fallbackPrimaryText}>Allow Photo Access</Text>
+                    </TouchableOpacity>
+                  ))}
+                {permissionFallback.source === 'camera' &&
+                  permissionFallback.permission !== 'blocked' && (
+                    <TouchableOpacity
+                      style={styles.fallbackSecondaryBtn}
+                      onPress={() => {
+                        void handleLibraryFallback();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose from photo library"
+                    >
+                      <Text style={styles.fallbackSecondaryText}>Choose from Library</Text>
+                    </TouchableOpacity>
+                  )}
+                <TouchableOpacity
+                  style={styles.fallbackSecondaryBtn}
+                  onPress={handleOpenSettings}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open device settings"
+                >
+                  <Text style={styles.fallbackSecondaryText}>Open Settings</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Capture error */}
+            {captureError && (
+              <View
+                style={styles.errorBanner}
+                accessibilityRole="alert"
+                accessibilityLiveRegion="assertive"
+              >
+                <Text style={styles.errorText}>{captureError}</Text>
+                <View style={styles.fallbackActions}>
+                  <TouchableOpacity
+                    style={styles.fallbackSecondaryBtn}
+                    onPress={() => {
+                      void handleCapture();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try camera again"
+                  >
+                    <Text style={styles.fallbackSecondaryText}>Try Again</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.fallbackSecondaryBtn}
+                    onPress={() => {
+                      void handleLibraryFallback();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Choose from photo library"
+                  >
+                    <Text style={styles.fallbackSecondaryText}>Choose from Library</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
 
             {/* Error */}
             {uploadState === 'error' && uploadError && (
@@ -323,8 +465,36 @@ const styles = StyleSheet.create({
   capturedReady: { fontSize: 13, color: '#2d6a2d', fontWeight: '600' },
   retakeBtn: { alignSelf: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 12 },
   retakeBtnText: { color: '#888', fontSize: 13, textAlign: 'center' },
-  errorBanner: { backgroundColor: '#FEE2E2', padding: 12, borderRadius: 8 },
+  errorBanner: { backgroundColor: '#FEE2E2', padding: 12, borderRadius: 8, gap: 10 },
   errorText: { color: '#DC2626', fontSize: 13 },
+  fallbackCard: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#FDBA74',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 16,
+    gap: 10,
+  },
+  fallbackTitle: { fontSize: 15, fontWeight: '700', color: '#7C2D12' },
+  fallbackBody: { fontSize: 13, color: '#9A3412', lineHeight: 20 },
+  fallbackActions: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
+  fallbackPrimaryBtn: {
+    backgroundColor: '#2d6a2d',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  fallbackPrimaryText: { color: '#fff', fontSize: 14, fontWeight: '600' },
+  fallbackSecondaryBtn: {
+    backgroundColor: '#fff',
+    borderColor: '#d0d8d0',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  fallbackSecondaryText: { color: '#333', fontSize: 13, fontWeight: '600' },
   uploadBtn: {
     backgroundColor: '#2563EB',
     borderRadius: 10,

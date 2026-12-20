@@ -20,6 +20,14 @@ const config: ExpoConfig = {
     supportsTabletMode: true,
     bundleIdentifier: 'com.amana.mobile',
     associatedDomains: LINK_HOSTS.map((h) => `applinks:${h}`),
+    infoPlist: {
+      NSCameraUsageDescription:
+        'Amana uses the camera to capture photo or video proof of delivery for a trade.',
+      NSMicrophoneUsageDescription:
+        'Amana uses the microphone to record proof-of-delivery video for a trade.',
+      NSPhotoLibraryUsageDescription:
+        'Amana uses your photo library to attach proof-of-delivery evidence for a trade.',
+    },
   },
   android: {
     package: 'com.amana.mobile',
@@ -27,6 +35,11 @@ const config: ExpoConfig = {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#ffffff',
     },
+    permissions: [
+      'android.permission.ACCESS_COARSE_LOCATION',
+      'android.permission.CAMERA',
+      'android.permission.RECORD_AUDIO',
+    ],
     intentFilters: [
       {
         action: 'VIEW',
@@ -47,6 +60,20 @@ const config: ExpoConfig = {
   web: {
     favicon: './assets/favicon.png',
   },
+  plugins: [
+    'expo-secure-store',
+    [
+      'expo-image-picker',
+      {
+        photosPermission:
+          'Amana uses your photo library to attach proof-of-delivery evidence for a trade.',
+        cameraPermission:
+          'Amana uses the camera to capture photo or video proof of delivery for a trade.',
+        microphonePermission:
+          'Amana uses the microphone to record proof-of-delivery video for a trade.',
+      },
+    ],
+  ],
 };
 
 export default config;

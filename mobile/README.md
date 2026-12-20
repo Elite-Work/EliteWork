@@ -58,6 +58,58 @@ pnpm test
 assert the banner is shown and that admin submit buttons are disabled
 when `useNetworkStatus()` reports `isOffline: true`.
 
+## Trade drafts
+
+Partially completed **Create Trade** forms are saved automatically so they
+survive app restarts and are restored when the screen opens again.
+
+- **Encrypted storage** — drafts are stored with `expo-secure-store`
+  (`src/utils/tradeDraft.ts`) under the SecureStore-safe key
+  `amana_trade_draft`. New drafts are never written to plain
+  `AsyncStorage`.
+- **Legacy migration** — a draft left by an older build under
+  `amana:draft-trade` in plain `AsyncStorage` is moved to SecureStore on first
+  load and the plaintext copy is deleted. If the migration write fails, the
+  draft is still restored for that session and the legacy copy is kept for a
+  later attempt.
+- **Validation** — stored JSON is parsed defensively. Corrupt JSON, non-object
+  data, or a step outside `0..2` is ignored and removed. Drafts larger than
+  the 2048-byte SecureStore value limit are rejected rather than saved.
+- **Best effort** — if secure storage is unavailable, the form keeps working
+  and saving returns `false`; the failure is not fatal to the user.
+- **Form sanitisation** — `sanitizeDraftData` keeps only valid field types,
+  known commodities/units, and loss ratios that add up to 100%. Invalid fields
+  fall back to the screen defaults.
+- **Clearing** — the draft is cleared only after a trade is created
+  successfully. A failed submit keeps the draft so the user can retry.
+
+Tests: `src/utils/tradeDraft.test.ts` and `src/screens/CreateTradeScreen.test.tsx`.
+
+## Proof-of-delivery capture permissions
+
+`EvidenceCaptureScreen` uses `expo-image-picker` to capture photo or video
+proof of delivery (`src/services/cameraCapture.service.ts`).
+
+- **Permission flow** — camera permission is checked first, then requested only
+  if needed. Results map to `granted`, `denied` (can prompt again), or
+  `blocked` (must be changed in device Settings).
+- **Fallback UI** — when camera permission is denied or blocked, the screen
+  shows an explicit fallback card instead of failing silently:
+  - **Allow Camera Access** re-prompts when the OS still allows it.
+  - **Choose from Library** picks an existing photo or video through the media
+    library permission flow, then follows the same upload path.
+  - **Open Settings** opens the device app settings (useful when `blocked`).
+- **Other failures** — a cancelled picker leaves the current state unchanged.
+  Missing assets or picker errors show an alert banner with **Try Again** and
+  **Choose from Library** actions. Library permission denial shows its own
+  fallback state.
+- **Config** — camera, microphone, and photo-library usage descriptions and
+  Android permissions are declared in `app.json` and `app.config.ts`, along
+  with the `expo-image-picker` config plugin.
+
+Tests: `src/services/__tests__/cameraCapture.service.test.ts` and
+`src/screens/EvidenceCaptureScreen.test.tsx`.
+
 ## Tech Stack
 
 - **Framework**: React Native with Expo

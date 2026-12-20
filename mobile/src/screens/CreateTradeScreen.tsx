@@ -13,7 +13,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import { useTradeStore } from '../stores/tradeStore';
-import { clearTradeDraft, loadTradeDraft, saveTradeDraft } from '../utils/tradeDraft';
+import {
+  clearTradeDraft,
+  isValidTradeDraftStep,
+  loadTradeDraft,
+  saveTradeDraft,
+} from '../utils/tradeDraft';
 
 type Props = StackScreenProps<RootStackParamList, 'CreateTrade'>;
 
@@ -41,6 +46,47 @@ const defaults: FormData = {
   sellerRatio: 50,
   deliveryDays: '7',
 };
+
+/**
+ * Keeps only well-typed, in-range fields from a restored draft. A corrupt or
+ * hand-edited payload must never put an invalid value into the form.
+ */
+export function sanitizeDraftData(
+  input: Partial<FormData> | null | undefined,
+): Partial<FormData> {
+  if (!input || typeof input !== 'object') return {};
+  const safe: Partial<FormData> = {};
+
+  if (typeof input.commodity === 'string' && COMMODITIES.includes(input.commodity)) {
+    safe.commodity = input.commodity;
+  }
+  if (typeof input.quantity === 'string') safe.quantity = input.quantity;
+  if (typeof input.unit === 'string' && UNITS.includes(input.unit)) {
+    safe.unit = input.unit;
+  }
+  if (typeof input.pricePerUnit === 'string') safe.pricePerUnit = input.pricePerUnit;
+  if (typeof input.sellerAddress === 'string') safe.sellerAddress = input.sellerAddress;
+  if (typeof input.deliveryDays === 'string') safe.deliveryDays = input.deliveryDays;
+
+  const buyerRatio = input.buyerRatio;
+  const sellerRatio = input.sellerRatio;
+  const validRatios =
+    typeof buyerRatio === 'number' &&
+    typeof sellerRatio === 'number' &&
+    Number.isInteger(buyerRatio) &&
+    Number.isInteger(sellerRatio) &&
+    buyerRatio >= 0 &&
+    buyerRatio <= 100 &&
+    sellerRatio >= 0 &&
+    sellerRatio <= 100 &&
+    buyerRatio + sellerRatio === 100;
+  if (validRatios) {
+    safe.buyerRatio = buyerRatio;
+    safe.sellerRatio = sellerRatio;
+  }
+
+  return safe;
+}
 
 function StepIndicator({ current, total }: { current: number; total: number }) {
   return (
@@ -292,6 +338,9 @@ function Step3Review({
           style={[stepStyles.btn, stepStyles.btnSubmit, submitting && stepStyles.btnDisabled]}
           onPress={onSubmit}
           disabled={submitting}
+          accessibilityRole="button"
+          accessibilityLabel="Create trade"
+          accessibilityState={{ disabled: submitting, busy: submitting }}
         >
           {submitting ? (
             <ActivityIndicator color="#fff" />
@@ -327,8 +376,8 @@ export default function CreateTradeScreen({ navigation }: Props) {
     loadTradeDraft<FormData>().then((draft) => {
       if (cancelled) return;
       if (draft) {
-        setData({ ...defaults, ...draft.data });
-        if (Number.isInteger(draft.step) && draft.step >= 0 && draft.step <= 2) {
+        setData({ ...defaults, ...sanitizeDraftData(draft.data as Partial<FormData>) });
+        if (isValidTradeDraftStep(draft.step)) {
           setStep(draft.step);
         }
       }

@@ -1343,3 +1343,100 @@ export function recordIpfsRetrievalAttempt(
   getIpfsRetrievalCounter().add(1, labels);
   getIpfsRetrievalDurationHistogram().record(safeDuration, labels);
 }
+
+// ---------------------------------------------------------------------------
+// Escrow settlement confirmation latency metrics (#842)
+//
+// Tracks time from settlement transaction submission to on-chain confirmation
+// (in seconds), labelled only by normalized payout kind and outcome. Never
+// attach trade IDs, tx hashes, or participant identifiers to metric labels.
+// ---------------------------------------------------------------------------
+
+export type SettlementConfirmationOutcome = "confirmed" | "failed" | "timeout";
+
+export interface SettlementConfirmationMetricsRecorder {
+  recordEscrowSettlementConfirmationLatency(
+    kind: string,
+    outcome: SettlementConfirmationOutcome,
+    latencySeconds: number,
+  ): void;
+}
+
+let customSettlementConfirmationRecorder:
+  | SettlementConfirmationMetricsRecorder
+  | null = null;
+let settlementConfirmationLatencyHistogram: Histogram | undefined;
+let settlementConfirmationsCounter: Counter | undefined;
+
+export function __setSettlementConfirmationRecorderForTests(
+  recorder: SettlementConfirmationMetricsRecorder | null,
+): void {
+  customSettlementConfirmationRecorder = recorder;
+}
+
+export function __resetSettlementConfirmationMetricsForTests(): void {
+  customSettlementConfirmationRecorder = null;
+  settlementConfirmationLatencyHistogram = undefined;
+  settlementConfirmationsCounter = undefined;
+}
+
+export function normalizeSettlementKindLabel(rawKind: string): string {
+  const trimmed = rawKind.trim().toLowerCase();
+  if (/^[a-z0-9_-]{1,32}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return "other";
+}
+
+function getSettlementConfirmationLatencyHistogram(): Histogram {
+  if (!settlementConfirmationLatencyHistogram) {
+    settlementConfirmationLatencyHistogram = getMeter().createHistogram(
+      "escrow_settlement_confirmation_latency_seconds",
+      {
+        description:
+          "Elapsed seconds from escrow settlement submission to on-chain confirmation, labelled by kind and outcome.",
+        unit: "seconds",
+        advice: {
+          explicitBucketBoundaries: [1, 2, 5, 10, 15, 30, 60, 120, 300, 600],
+        },
+      },
+    );
+  }
+  return settlementConfirmationLatencyHistogram;
+}
+
+function getSettlementConfirmationsCounter(): Counter {
+  if (!settlementConfirmationsCounter) {
+    settlementConfirmationsCounter = getMeter().createCounter(
+      "escrow_settlement_confirmations_total",
+      {
+        description:
+          "Total escrow settlement confirmation observations labelled by kind and outcome.",
+      },
+    );
+  }
+  return settlementConfirmationsCounter;
+}
+
+export function recordEscrowSettlementConfirmationLatency(
+  kind: string,
+  outcome: SettlementConfirmationOutcome,
+  latencySeconds: number,
+): void {
+  const normalizedKind = normalizeSettlementKindLabel(kind);
+  const safeLatency =
+    Number.isFinite(latencySeconds) && latencySeconds > 0 ? latencySeconds : 0;
+
+  if (customSettlementConfirmationRecorder) {
+    customSettlementConfirmationRecorder.recordEscrowSettlementConfirmationLatency(
+      normalizedKind,
+      outcome,
+      safeLatency,
+    );
+    return;
+  }
+
+  const labels = { kind: normalizedKind, outcome };
+  getSettlementConfirmationsCounter().add(1, labels);
+  getSettlementConfirmationLatencyHistogram().record(safeLatency, labels);
+}

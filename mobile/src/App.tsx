@@ -22,6 +22,12 @@ import { AppNavigator } from './navigation/AppNavigator';
 import type { NotificationData } from './services/notification.service';
 import { AppOfflineBanner } from './components/AppOfflineBanner';
 
+const LEGACY_NOTIFICATION_SCREENS: ReadonlySet<string> = new Set([
+  'TradeList',
+  'VaultDashboard',
+  'CreateTrade',
+]);
+
 export default function App() {
   const { getToken, token } = useAuthStore();
   const { handleUrl } = useDeepLink();
@@ -45,14 +51,22 @@ export default function App() {
         handleUrl(url, navigationRef.current);
         return;
       }
-      if (data.screen && navigationRef.current) {
+      // Legacy route-name fallback: only for signed-in users and only for
+      // parameterless screens, so a payload cannot open a screen without its
+      // required params or bypass the login gate (#790).
+      if (
+        token &&
+        data.screen &&
+        LEGACY_NOTIFICATION_SCREENS.has(data.screen) &&
+        navigationRef.current
+      ) {
         // Notification payloads name a route dynamically, so the param type
         // cannot be statically guaranteed here.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         navigationRef.current.navigate(data.screen as any);
       }
     },
-    [handleUrl],
+    [handleUrl, token],
   );
 
   useEffect(() => {

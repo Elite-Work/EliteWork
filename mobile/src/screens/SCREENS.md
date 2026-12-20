@@ -173,3 +173,11 @@ Provides aggregated financial metrics across all locked escrow holdings, pending
 | `EvidenceCaptureScreen` | Accessible live-region error text on camera access denial or IPFS upload timeout. | Camera viewfinder preview before capture; placeholder when no image selected. | Upload progress bar / indicator while pinning binary evidence to IPFS. |
 | `DisputeDetailScreen` | Error banner on failing to fetch dispute or evidence records. | "No evidence submitted yet" when dispute record has empty evidence array. | Loading spinner while resolving dispute evidence list from backend. |
 | `VaultDashboard` | Warning banner if balance RPC or price oracle fails to respond. | "No active deposits" when user has 0 open escrows. | Pull-to-refresh balance update; currency conversion loader. |
+
+## Offline manifest edits (#791)
+
+`services/manifestSync.ts` three-way merges a locally edited manifest against
+the server copy (using the snapshot the draft started from) before syncing.
+Edits to different fields merge automatically; the same field changed to
+different values on both sides is a conflict and nothing is synced until the
+user picks `local` or `remote` per field (`resolveManifestConflicts`).

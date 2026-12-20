@@ -25,7 +25,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                 },
                 {
-                  "u32": 10000
+                  "u32": 500
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -97,7 +97,7 @@
                         ]
                       },
                       "val": {
-                        "u32": 10000
+                        "u32": 500
                       }
                     },
                     {

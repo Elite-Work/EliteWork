@@ -230,3 +230,44 @@ export async function signAndSubmitXdr(
   const signedTxXdr = await signWithFreighter(unsignedXdr, options);
   return submitSignedTransaction(signedTxXdr);
 }
+
+export type LedgerConfirmation = 'confirmed' | 'failed' | 'timeout';
+
+/**
+ * Polls Soroban RPC `getTransaction` until the submitted transaction is in a
+ * ledger (#788). Submission (`PENDING`) only means the network accepted the
+ * transaction; it can still fail on-chain, so callers show the two states
+ * separately.
+ */
+export async function waitForLedgerConfirmation(
+  hash: string,
+  options: { attempts?: number; intervalMs?: number } = {},
+): Promise<LedgerConfirmation> {
+  const { attempts = 10, intervalMs = 2000 } = options;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const response = await fetch(STELLAR_RPC_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getTransaction',
+          params: { hash },
+        }),
+      });
+      if (response.ok) {
+        const body = (await response.json()) as {
+          result?: { status?: 'SUCCESS' | 'FAILED' | 'NOT_FOUND' };
+        };
+        const status = body.result?.status;
+        if (status === 'SUCCESS') return 'confirmed';
+        if (status === 'FAILED') return 'failed';
+      }
+    } catch {
+      // transient network error: keep polling until attempts run out
+    }
+    if (i < attempts - 1) await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return 'timeout';
+}

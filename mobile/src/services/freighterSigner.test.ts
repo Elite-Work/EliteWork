@@ -354,3 +354,33 @@ describe('freighterSigner', () => {
     });
   });
 });
+
+describe('waitForLedgerConfirmation (#788)', () => {
+  const { waitForLedgerConfirmation: wait } = jest.requireActual('./freighterSigner');
+  const respond = (status: string) =>
+    ({ ok: true, json: async () => ({ result: { status } }) }) as Response;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('resolves confirmed after NOT_FOUND then SUCCESS', async () => {
+    const f = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(respond('NOT_FOUND'))
+      .mockResolvedValueOnce(respond('SUCCESS'));
+    await expect(wait('h', { attempts: 3, intervalMs: 0 })).resolves.toBe('confirmed');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves failed on FAILED', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue(respond('FAILED'));
+    await expect(wait('h', { attempts: 2, intervalMs: 0 })).resolves.toBe('failed');
+  });
+
+  it('times out when never found, tolerating network errors', async () => {
+    jest
+      .spyOn(global, 'fetch')
+      .mockRejectedValueOnce(new Error('net'))
+      .mockResolvedValue(respond('NOT_FOUND'));
+    await expect(wait('h', { attempts: 3, intervalMs: 0 })).resolves.toBe('timeout');
+  });
+});

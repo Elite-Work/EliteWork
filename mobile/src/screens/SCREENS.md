@@ -173,3 +173,10 @@ Provides aggregated financial metrics across all locked escrow holdings, pending
 | `EvidenceCaptureScreen` | Accessible live-region error text on camera access denial or IPFS upload timeout. | Camera viewfinder preview before capture; placeholder when no image selected. | Upload progress bar / indicator while pinning binary evidence to IPFS. |
 | `DisputeDetailScreen` | Error banner on failing to fetch dispute or evidence records. | "No evidence submitted yet" when dispute record has empty evidence array. | Loading spinner while resolving dispute evidence list from backend. |
 | `VaultDashboard` | Warning banner if balance RPC or price oracle fails to respond. | "No active deposits" when user has 0 open escrows. | Pull-to-refresh balance update; currency conversion loader. |
+
+## Uploads, ledger status and push categories (#786–#789)
+
+- `services/chunkedUpload.ts`: resumable chunked upload (resumes from the server-reported offset, retries chunks) that fails with `UploadVerificationError` unless the completed object's size and SHA-256 match the local file.
+- `services/uploadEstimate.ts`: `estimateUpload` / `formatBytes` give the data estimate and compressed estimate (photo ~40%, video ~50%) shown before transfer; files under 512 KB are not offered compression and the 100 MB limit is checked against what will actually be sent.
+- `SignAndSubmitXdr`: "Transaction submitted" (network accepted) is shown separately from the ledger result (`Confirmed on the ledger` / `Failed on the ledger` / waiting) via `waitForLedgerConfirmation` (Soroban RPC `getTransaction`).
+- `services/notificationPrefs.ts`: per-category push toggles over `GET/PUT /notifications/preferences`; only the `push` channel is changed, other channels are preserved.

@@ -4,6 +4,7 @@ import axios from "axios";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
 import { EvidenceStorageTimeoutError, IPFSService, ServiceUnavailableError } from "./ipfs.service";
+import { recordIpfsRetrievalAttempt } from "../lib/metrics";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
 import { evaluateEvidenceRetention, hasActiveDispute } from "../lib/evidenceRetention";
 import { env, runtimeEnvValue } from "../config/env";
@@ -434,10 +435,12 @@ export class EvidenceService {
 
         // The limit the last failure ran into, or null if it was not a timeout.
         let exceededMs: number | null = null;
+        let attemptedGateways = 0;
         for (const url of urls) {
             if (this.isGatewayCircuitOpen(url)) {
                 continue;
             }
+            attemptedGateways += 1;
 
             // Failover shares one budget, so adding gateways cannot add wait time.
             const remainingMs = totalTimeoutMs - (Date.now() - startedAt);
@@ -466,6 +469,7 @@ export class EvidenceService {
                     throw new Error(`IPFS gateway redirect blocked (status ${response.status})`);
                 }
                 this.onGatewaySuccess(url);
+                recordIpfsRetrievalAttempt("success", "headers", Date.now() - startedAt);
                 response.data = this.withIdleTimeout(response.data, url);
                 return response;
             } catch (err) {
@@ -489,12 +493,19 @@ export class EvidenceService {
         }
 
         if (exceededMs !== null) {
+            const elapsedMs = Date.now() - startedAt;
+            recordIpfsRetrievalAttempt("timeout", "headers", elapsedMs);
             throw new EvidenceStorageTimeoutError(
                 "stream_headers",
                 exceededMs,
-                Date.now() - startedAt,
+                elapsedMs,
             );
         }
+        recordIpfsRetrievalAttempt(
+            attemptedGateways === 0 ? "circuit_open" : "gateway_error",
+            "headers",
+            Date.now() - startedAt,
+        );
         throw new ServiceUnavailableError();
     }
 
@@ -509,6 +520,7 @@ export class EvidenceService {
         const idleMs = runtimeEnvValue("IPFS_STREAM_IDLE_TIMEOUT_MS");
         const onStall = () => {
             this.onGatewayFailure(url);
+            recordIpfsRetrievalAttempt("timeout", "body", idleMs);
             appLogger.warn(
                 { gateway: new URL(url).hostname, timeoutMs: idleMs },
                 "[EvidenceService] IPFS gateway stopped sending data mid-stream",

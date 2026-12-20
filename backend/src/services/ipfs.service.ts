@@ -9,6 +9,7 @@ import {
   CircuitBreaker,
   CircuitBreakerOpenError,
 } from "../lib/circuitBreaker";
+import { recordIpfsPinningAttempt } from "../lib/metrics";
 
 export class ServiceUnavailableError extends Error {
     status = 503;
@@ -149,6 +150,7 @@ export class IPFSService {
                             "[IPFSService] File uploaded successfully"
                         );
 
+                        recordIpfsPinningAttempt("success", Date.now() - startedAt);
                         return result.IpfsHash;
                     } catch (err) {
                         const timeout = err instanceof UploadAttemptTimeoutError ? err : null;
@@ -176,8 +178,10 @@ export class IPFSService {
                             "[IPFSService] Pinata upload failed",
                         );
                         if (timeout) {
+                            recordIpfsPinningAttempt("timeout", elapsedMs);
                             throw new EvidenceStorageTimeoutError("upload", timeout.timeoutMs, elapsedMs);
                         }
+                        recordIpfsPinningAttempt("error", elapsedMs);
                         throw new ServiceUnavailableError();
                     }
                 },
@@ -191,6 +195,7 @@ export class IPFSService {
           });
         } catch (err) {
           if (err instanceof CircuitBreakerOpenError) {
+            recordIpfsPinningAttempt("circuit_open", 0);
             throw new ServiceUnavailableError("IPFS upload circuit is temporarily open");
           }
           throw err;

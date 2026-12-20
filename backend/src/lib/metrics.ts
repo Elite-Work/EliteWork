@@ -1210,3 +1210,136 @@ export function recordRedisRevocationPressure(
 
   return evaluation;
 }
+
+// ---------------------------------------------------------------------------
+// IPFS evidence retrieval vs. pinning availability metrics (#843)
+//
+// Tracks evidence gateway retrieval separately from Pinata upload/pinning so
+// gateway or CDN failures are detected even when pinning remains healthy.
+// Never attach CIDs, filenames, trade IDs, or participant identifiers as labels.
+// ---------------------------------------------------------------------------
+
+export type IpfsPinningOutcome = "success" | "timeout" | "circuit_open" | "error";
+
+export type IpfsRetrievalOutcome =
+  | "success"
+  | "timeout"
+  | "circuit_open"
+  | "gateway_error";
+
+export type IpfsRetrievalPhase = "headers" | "body";
+
+export interface IpfsAvailabilityMetricsRecorder {
+  recordIpfsPinningAttempt(outcome: IpfsPinningOutcome, durationMs: number): void;
+  recordIpfsRetrievalAttempt(
+    outcome: IpfsRetrievalOutcome,
+    phase: IpfsRetrievalPhase,
+    durationMs: number,
+  ): void;
+}
+
+let customIpfsRecorder: IpfsAvailabilityMetricsRecorder | null = null;
+let ipfsPinningCounter: Counter | undefined;
+let ipfsPinningDurationHistogram: Histogram | undefined;
+let ipfsRetrievalCounter: Counter | undefined;
+let ipfsRetrievalDurationHistogram: Histogram | undefined;
+
+export function __setIpfsMetricsRecorderForTests(
+  recorder: IpfsAvailabilityMetricsRecorder | null,
+): void {
+  customIpfsRecorder = recorder;
+}
+
+export function __resetIpfsMetricsForTests(): void {
+  customIpfsRecorder = null;
+  ipfsPinningCounter = undefined;
+  ipfsPinningDurationHistogram = undefined;
+  ipfsRetrievalCounter = undefined;
+  ipfsRetrievalDurationHistogram = undefined;
+}
+
+function getIpfsPinningCounter(): Counter {
+  if (!ipfsPinningCounter) {
+    ipfsPinningCounter = getMeter().createCounter("ipfs_pinning_requests_total", {
+      description:
+        "Total IPFS evidence pinning (upload) attempts labelled by outcome.",
+    });
+  }
+  return ipfsPinningCounter;
+}
+
+function getIpfsPinningDurationHistogram(): Histogram {
+  if (!ipfsPinningDurationHistogram) {
+    ipfsPinningDurationHistogram = getMeter().createHistogram(
+      "ipfs_pinning_duration_ms",
+      {
+        description:
+          "IPFS evidence pinning (upload) duration in milliseconds, labelled by outcome.",
+        unit: "ms",
+        advice: {
+          explicitBucketBoundaries: [100, 250, 500, 1000, 2500, 5000, 10000, 30000],
+        },
+      },
+    );
+  }
+  return ipfsPinningDurationHistogram;
+}
+
+function getIpfsRetrievalCounter(): Counter {
+  if (!ipfsRetrievalCounter) {
+    ipfsRetrievalCounter = getMeter().createCounter(
+      "ipfs_evidence_retrieval_requests_total",
+      {
+        description:
+          "Total IPFS evidence gateway retrieval attempts labelled by outcome and phase.",
+      },
+    );
+  }
+  return ipfsRetrievalCounter;
+}
+
+function getIpfsRetrievalDurationHistogram(): Histogram {
+  if (!ipfsRetrievalDurationHistogram) {
+    ipfsRetrievalDurationHistogram = getMeter().createHistogram(
+      "ipfs_evidence_retrieval_duration_ms",
+      {
+        description:
+          "IPFS evidence gateway retrieval duration in milliseconds, labelled by outcome and phase.",
+        unit: "ms",
+        advice: {
+          explicitBucketBoundaries: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000],
+        },
+      },
+    );
+  }
+  return ipfsRetrievalDurationHistogram;
+}
+
+export function recordIpfsPinningAttempt(
+  outcome: IpfsPinningOutcome,
+  durationMs: number,
+): void {
+  const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  if (customIpfsRecorder) {
+    customIpfsRecorder.recordIpfsPinningAttempt(outcome, safeDuration);
+    return;
+  }
+  const labels = { outcome };
+  getIpfsPinningCounter().add(1, labels);
+  getIpfsPinningDurationHistogram().record(safeDuration, labels);
+}
+
+export function recordIpfsRetrievalAttempt(
+  outcome: IpfsRetrievalOutcome,
+  phase: IpfsRetrievalPhase,
+  durationMs: number,
+): void {
+  const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  if (customIpfsRecorder) {
+    customIpfsRecorder.recordIpfsRetrievalAttempt(outcome, phase, safeDuration);
+    return;
+  }
+  const labels = { outcome, phase };
+  getIpfsRetrievalCounter().add(1, labels);
+  getIpfsRetrievalDurationHistogram().record(safeDuration, labels);
+}

@@ -49,6 +49,7 @@ Prometheus test setup, and the review checklist.
 | Redis token-revocation eviction pressure | Saturation / Security | `redis:memory_utilization:ratio`, `redis:evicted_keys:rate5m`, `redis:token_revocation_pressure_events:rate5m` (`infra/prometheus/redis-token-revocation-eviction-rules.yml`, `backend/src/lib/metrics.ts`) |
 | Stellar RPC call duration p95 by method | Latency | `stellar_rpc_duration_ms` |
 | Path-payment quote success & slippage rejection rates | Errors / Saturation | `path_payment:quote_success_rate:ratio5m`, `path_payment:slippage_rejection_rate:ratio5m`, `path_payment:quote_deviation_p95:bps5m` (`infra/prometheus/path-payment-quote-rules.yml`, `backend/src/lib/metrics.ts`) |
+| IPFS evidence retrieval vs. pinning availability | Availability / Latency | `ipfs:evidence_retrieval_availability:ratio5m`, `ipfs:evidence_retrieval_latency_p95:ms5m`, `ipfs:pinning_availability:ratio5m` (`infra/prometheus/ipfs-evidence-availability-rules.yml`, `backend/src/lib/metrics.ts`) |
 | **SLO error budget consumed (28d)** | SLO | `slo:<id>:error_budget_consumed:ratio28d` |
 | **SLO good ratio (28d)** | SLO | `slo:<id>:good_ratio:*28d` |
 | **SLO burn rate (current 6h)** | SLO | `slo:<id>:error_budget_consumed:ratio6h` |

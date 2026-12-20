@@ -225,7 +225,7 @@ export class PayoutIntentService {
     if (startedAt) {
       const endAt = intent.confirmedAt instanceof Date ? intent.confirmedAt : confirmedAt;
       const latencySeconds = Math.max(0, (endAt.getTime() - startedAt.getTime()) / 1000);
-      recordEscrowSettlementConfirmationLatency(intent.kind, "confirmed", latencySeconds);
+      recordEscrowSettlementConfirmationLatency?.(intent.kind, "confirmed", latencySeconds);
     }
     return intent;
   }
@@ -256,7 +256,7 @@ export class PayoutIntentService {
         0,
         (Date.now() - intent.submittedAt.getTime()) / 1000,
       );
-      recordEscrowSettlementConfirmationLatency(intent.kind, "failed", latencySeconds);
+      recordEscrowSettlementConfirmationLatency?.(intent.kind, "failed", latencySeconds);
     }
     await this.rejections.record({
       tradeId: intent.tradeId,

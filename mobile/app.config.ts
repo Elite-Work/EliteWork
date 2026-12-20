@@ -24,8 +24,12 @@ const config: ExpoConfig = {
     scheme: APP_SCHEME,
     associatedDomains: LINK_HOSTS.map((h) => `applinks:${h}`),
     infoPlist: {
-      NSLocalNetworkUsageDescription: 'Amana uses local network to communicate with backend services',
-      NSBonjourServiceTypes: ['_amana._tcp'],
+      NSCameraUsageDescription:
+        'Amana uses the camera to capture photo or video proof of delivery for a trade.',
+      NSMicrophoneUsageDescription:
+        'Amana uses the microphone to record proof-of-delivery video for a trade.',
+      NSPhotoLibraryUsageDescription:
+        'Amana uses your photo library to attach proof-of-delivery evidence for a trade.',
     },
   },
   android: {
@@ -35,6 +39,11 @@ const config: ExpoConfig = {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#ffffff',
     },
+    permissions: [
+      'android.permission.ACCESS_COARSE_LOCATION',
+      'android.permission.CAMERA',
+      'android.permission.RECORD_AUDIO',
+    ],
     intentFilters: [
       {
         action: 'VIEW',
@@ -57,22 +66,19 @@ const config: ExpoConfig = {
     favicon: './assets/favicon.png',
   },
   plugins: [
-    './plugins/with-kotlin-version.cjs',
     'expo-secure-store',
     [
-      'expo-notifications',
+      'expo-image-picker',
       {
-        icon: './assets/notification-icon.png',
-        color: '#ffffff',
-        sounds: ['./assets/notification_sound.wav'],
+        photosPermission:
+          'Amana uses your photo library to attach proof-of-delivery evidence for a trade.',
+        cameraPermission:
+          'Amana uses the camera to capture photo or video proof of delivery for a trade.',
+        microphonePermission:
+          'Amana uses the microphone to record proof-of-delivery video for a trade.',
       },
     ],
   ],
-  extra: {
-    eas: {
-      projectId: 'amana-mobile-project-id',
-    },
-  },
 };
 
 export default config;

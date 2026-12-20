@@ -814,3 +814,158 @@ export function recordDbReplicationLag(
   getDbReplicationLagHistogram().record(safeLag, { replica_role: replicaRole });
   getDbTradeWriteRateHistogram().record(safeRate, { replica_role: replicaRole });
 }
+
+// ---------------------------------------------------------------------------
+// Path-payment quote success and slippage rejection metrics (#845)
+//
+// Low-cardinality payment-route telemetry labelled only by bounded source_asset
+// code and outcome. Never attach participant identifiers, trade IDs, or issuers.
+// ---------------------------------------------------------------------------
+
+export type PathPaymentQuoteOutcome =
+  | "success"
+  | "cache_hit"
+  | "empty_routes"
+  | "circuit_open"
+  | "error";
+
+export type PathPaymentSlippageOutcome = "accepted" | "rejected" | "invalid";
+
+export interface PathPaymentMetricsRecorder {
+  recordPathPaymentQuoteOutcome(
+    sourceAsset: string,
+    outcome: PathPaymentQuoteOutcome,
+    durationMs: number,
+  ): void;
+  recordPathPaymentSlippageCheck(
+    sourceAsset: string,
+    outcome: PathPaymentSlippageOutcome,
+    deviationBps: number | undefined,
+  ): void;
+}
+
+let customPathPaymentRecorder: PathPaymentMetricsRecorder | null = null;
+let pathPaymentQuotesCounter: Counter | undefined;
+let pathPaymentQuoteDurationHistogram: Histogram | undefined;
+let pathPaymentSlippageCounter: Counter | undefined;
+
+export function __setPathPaymentRecorderForTests(
+  recorder: PathPaymentMetricsRecorder | null,
+): void {
+  customPathPaymentRecorder = recorder;
+}
+
+export function __resetPathPaymentMetricsForTests(): void {
+  customPathPaymentRecorder = null;
+  pathPaymentQuotesCounter = undefined;
+  pathPaymentQuoteDurationHistogram = undefined;
+  pathPaymentSlippageCounter = undefined;
+  quoteDeviationHistogram = undefined;
+}
+
+/**
+ * Bound source asset codes to Stellar-style short alphanumeric symbols (1-12 chars)
+ * so malformed inputs or addresses can never leak into Prometheus labels.
+ */
+export function normalizeSourceAssetLabel(sourceAssetCode: string): string {
+  const trimmed = sourceAssetCode.trim();
+  if (/^[A-Za-z0-9]{1,12}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return "OTHER";
+}
+
+function getPathPaymentQuotesCounter(): Counter {
+  if (!pathPaymentQuotesCounter) {
+    pathPaymentQuotesCounter = getMeter().createCounter(
+      "path_payment_quotes_total",
+      {
+        description:
+          "Total path-payment quote attempts labelled by bounded source_asset and outcome.",
+      },
+    );
+  }
+  return pathPaymentQuotesCounter;
+}
+
+function getPathPaymentQuoteDurationHistogram(): Histogram {
+  if (!pathPaymentQuoteDurationHistogram) {
+    pathPaymentQuoteDurationHistogram = getMeter().createHistogram(
+      "path_payment_quote_duration_ms",
+      {
+        description:
+          "Latency of path-payment quote lookups in milliseconds, labelled by source_asset and outcome.",
+        unit: "ms",
+        advice: {
+          explicitBucketBoundaries: [25, 50, 100, 250, 500, 1000, 2500, 5000, 10000],
+        },
+      },
+    );
+  }
+  return pathPaymentQuoteDurationHistogram;
+}
+
+function getPathPaymentSlippageCounter(): Counter {
+  if (!pathPaymentSlippageCounter) {
+    pathPaymentSlippageCounter = getMeter().createCounter(
+      "path_payment_slippage_checks_total",
+      {
+        description:
+          "Total path-payment slippage guard evaluations labelled by source_asset and outcome.",
+      },
+    );
+  }
+  return pathPaymentSlippageCounter;
+}
+
+export function recordPathPaymentQuoteOutcome(
+  sourceAssetCode: string,
+  outcome: PathPaymentQuoteOutcome,
+  durationMs = 0,
+): void {
+  const sourceAsset = normalizeSourceAssetLabel(sourceAssetCode);
+  const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+
+  if (customPathPaymentRecorder) {
+    customPathPaymentRecorder.recordPathPaymentQuoteOutcome(
+      sourceAsset,
+      outcome,
+      safeDuration,
+    );
+    return;
+  }
+
+  const labels = { source_asset: sourceAsset, outcome };
+  getPathPaymentQuotesCounter().add(1, labels);
+  getPathPaymentQuoteDurationHistogram().record(safeDuration, labels);
+}
+
+export function recordPathPaymentSlippageCheck(
+  sourceAssetCode: string,
+  outcome: PathPaymentSlippageOutcome,
+  deviationBps?: number,
+): void {
+  const sourceAsset = normalizeSourceAssetLabel(sourceAssetCode);
+  const safeDeviation =
+    deviationBps !== undefined && Number.isFinite(deviationBps) && deviationBps >= 0
+      ? deviationBps
+      : undefined;
+
+  if (customPathPaymentRecorder) {
+    customPathPaymentRecorder.recordPathPaymentSlippageCheck(
+      sourceAsset,
+      outcome,
+      safeDeviation,
+    );
+    return;
+  }
+
+  getPathPaymentSlippageCounter().add(1, {
+    source_asset: sourceAsset,
+    outcome,
+  });
+
+  if (safeDeviation !== undefined) {
+    recordQuoteDeviation(sourceAsset, safeDeviation);
+  }
+}

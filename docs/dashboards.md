@@ -47,6 +47,7 @@ Prometheus test setup, and the review checklist.
 | Database replication lag vs. trade-write volume | Latency / Saturation | `db:replication_lag_seconds:max`, `db:trade_write_rate:rate5m`, `db:replication_lag_per_trade_write:ratio5m` (`infra/prometheus/db-replication-lag-rules.yml`, `backend/src/lib/metrics.ts`) |
 | Job queue depth | Saturation | `redis_key_length_total{key=~"bull:.*:wait"}` |
 | Stellar RPC call duration p95 by method | Latency | `stellar_rpc_duration_ms` |
+| Path-payment quote success & slippage rejection rates | Errors / Saturation | `path_payment:quote_success_rate:ratio5m`, `path_payment:slippage_rejection_rate:ratio5m`, `path_payment:quote_deviation_p95:bps5m` (`infra/prometheus/path-payment-quote-rules.yml`, `backend/src/lib/metrics.ts`) |
 | **SLO error budget consumed (28d)** | SLO | `slo:<id>:error_budget_consumed:ratio28d` |
 | **SLO good ratio (28d)** | SLO | `slo:<id>:good_ratio:*28d` |
 | **SLO burn rate (current 6h)** | SLO | `slo:<id>:error_budget_consumed:ratio6h` |

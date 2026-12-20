@@ -192,6 +192,22 @@ This is the canonical inventory of platform secrets, their owners, storage locat
 
 [`.github/workflows/secrets-rotation-reminder.yml`](../.github/workflows/secrets-rotation-reminder.yml) runs weekly and opens a tracked GitHub issue (label `secrets-rotation`) for any secret in the inventory above whose `max age` is within 14 days of elapsing, based on the `lastRotated` timestamps recorded in [`backend/scripts/secrets-rotation-status.json`](../backend/scripts/secrets-rotation-status.json). Update that file's `lastRotated` field every time you complete a rotation — the reminder and verification job both read from it.
 
+The reminder is assigned to the secret's `owner`. If GitHub does not allow that user to be assigned in this repository, the issue is still opened, unassigned, with a note next to the owner. A failure on one secret does not stop the others; the job fails at the end and lists the secrets it could not open a reminder for.
+
+#### Verification findings (2026-12-18, issue #128)
+
+- **The schedule fires.** There were 12 scheduled runs, one per week, from 2026-09-28 to 2026-12-15. GitHub starts them hours after the nominal 08:00 UTC, and the last one started on Tuesday.
+- **No reminder issue was ever opened.** All 12 runs failed, and no issue has ever carried the `secrets-rotation` label.
+- **Cause:** every entry in `secrets-rotation-status.json` is owned by `@Ndifreke000`, who cannot be assigned issues in this repository. GitHub rejected the first issue with `422 Validation Failed: assignees ndifreke000 cannot be assigned to this issue`, and the unhandled error stopped the loop before the remaining secrets.
+- **Fix:** the workflow now handles unassignable owners and per-secret failures as described above.
+- **Still open for maintainers:** all six secrets in the status file are past their max age according to `lastRotated`. Rotate them (or correct the dates if they were already rotated), and either give `@Ndifreke000` repository access or set an assignable `owner`.
+
+To re-check, start the workflow manually (**Actions → Secrets Rotation Verification → Run workflow**), then look for open issues labelled `secrets-rotation`. The `Verify Secret Rotation Timestamps` job, and so the run as a whole, stays red while any secret is overdue; that is intended (§8.3). `Open Rotation Reminder Issues` should be green. To check whether an owner can be assigned:
+
+```bash
+gh api repos/Elite-Work/EliteWork/assignees/<login> --silent && echo assignable
+```
+
 ### 8.2 Dual-secret acceptance window
 
 For zero-downtime rotation of verification secrets (`JWT_SECRET`, webhook HMAC), the backend should accept both the outgoing and incoming secret for a bounded window during rollout (mirrors the `keyVersion` pattern already used by `EncryptionService`, see [docs/pii-encryption.md](./pii-encryption.md)). Concretely:

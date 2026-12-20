@@ -1,5 +1,7 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // Exposes prisma.$metrics, used by the connection-pool saturation health check.
+  previewFeatures = ["metrics"]
 }
 
 datasource db {
@@ -112,6 +114,8 @@ model Trade {
   buyerAddress  String      @db.VarChar(255)
   sellerAddress String      @db.VarChar(255)
   amountUsdc    String      @default("0") @db.VarChar(100)
+  /// Off-chain commodity label (e.g. "Maize") used only for trade search. Not part of the on-chain escrow terms.
+  commodity     String?     @db.VarChar(100)
   buyerLossBps  Int         @default(5000)
   sellerLossBps Int         @default(5000)
   /// Monotonic optimistic concurrency counter for status transitions.
@@ -454,6 +458,8 @@ model WebhookSubscription {
 /// - type: Category of notification (e.g. "trade_update", "dispute", "system")
 /// - isRead: Whether the notification has been read
 /// - metadata: Optional JSON payload with additional context
+/// - deliveryKey: set by the notification worker; the unique constraint stops a
+///   job re-run after a worker restart from inserting the row twice
 model InAppNotification {
   id          Int      @id @default(autoincrement())
   userAddress String   @db.VarChar(255)
@@ -462,6 +468,7 @@ model InAppNotification {
   type        String   @db.VarChar(50)
   isRead      Boolean  @default(false)
   metadata    Json?
+  deliveryKey String?  @unique @db.VarChar(64)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -469,6 +476,25 @@ model InAppNotification {
   user        User     @relation(fields: [userAddress], references: [walletAddress], onDelete: Cascade)
 
   @@index([userAddress, isRead, createdAt])
+}
+
+/// NotificationDelivery is the durable claim for a notification sent through an
+/// external provider (SMS). The row is written before the send, so a worker that
+/// restarts mid-job can tell the message may already have gone out.
+///
+/// - status: IN_PROGRESS (claimed, outcome unknown), SENT, or FAILED (provider
+///   confirmed it was not sent; the key may be claimed again)
+model NotificationDelivery {
+  id          Int      @id @default(autoincrement())
+  deliveryKey String   @unique @db.VarChar(64)
+  channel     String   @db.VarChar(50)
+  status      String   @default("IN_PROGRESS") @db.VarChar(20)
+  jobId       String?  @db.VarChar(255)
+  lastError   String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, updatedAt])
 }
 
 /// NotificationPreference stores a user's trade notification channel choices.
@@ -577,6 +603,29 @@ model PayoutIntent {
   @@index([tradeId, kind])
   @@index([status, updatedAt])
   @@index([txHash])
+}
+
+/// SettlementRejection is an append-only log of settlement attempts (releases,
+/// milestone releases, payouts) that were refused, and why.
+///
+/// - reasonCode: stable machine-readable code, see SETTLEMENT_REJECTION_REASONS
+/// - retryable: whether trying again later can work as things stand
+/// - details: structured context, e.g. the trade status at the time
+model SettlementRejection {
+  id             Int        @id @default(autoincrement())
+  tradeId        String     @db.VarChar(255)
+  kind           PayoutKind
+  milestoneIndex Int?
+  reasonCode     String     @db.VarChar(64)
+  message        String     @db.Text
+  retryable      Boolean
+  requestedBy    String?    @db.VarChar(255)
+  idempotencyKey String?    @db.VarChar(255)
+  details        Json?
+  createdAt      DateTime   @default(now())
+
+  @@index([tradeId, createdAt])
+  @@index([reasonCode, createdAt])
 }
 
 /// Stream model representing a vested token stream

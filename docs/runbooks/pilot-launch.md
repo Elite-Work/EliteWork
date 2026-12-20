@@ -11,6 +11,8 @@ Companion docs:
 - [deployment.md](./deployment.md) — how backend/frontend/contract ship.
 - [rollback.md](./rollback.md) — general rollback principles (prefer code
   rollback over data rollback).
+- [pilot-admin-least-privilege.md](../pilot-admin-least-privilege.md) — which
+  role each administrator action needs, and how to grant and revoke it.
 - [admin.md](../api/admin.md#feature-flags) — the feature-flag admin API used
   to gate and pause the pilot.
 

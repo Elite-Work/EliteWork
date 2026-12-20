@@ -106,12 +106,14 @@ export class TradeExpiryService {
             title: 'Trade Expired',
             message: `Trade ${trade.tradeId} has expired. A refund will be processed shortly.`,
             metadata: { tradeId: trade.tradeId, amountUsdc: trade.amountUsdc },
+            deliveryKey: `trade-expired:${trade.tradeId}`,
           }),
           enqueueTradeLifecycleNotification(this.db, 'trade-expired', {
             userAddress: trade.sellerAddress,
             title: 'Trade Expired',
             message: `Trade ${trade.tradeId} has expired and was not completed.`,
             metadata: { tradeId: trade.tradeId },
+            deliveryKey: `trade-expired:${trade.tradeId}`,
           }),
         ]);
 

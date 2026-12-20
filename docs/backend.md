@@ -95,8 +95,23 @@ Mutation endpoints support idempotency via the `Idempotency-Key` header.
   - `ALERT_COOLDOWN_MS` — per-alert-type cooldown (default 300000 ms) to prevent alert storms
 - **Alert types**:
   - `db_connection_failure` — database health check failed
+  - `db_pool_saturation` — an instance's connection pool is full or queueing queries;
+    see [connection-pool-exhaustion.md](../backend/docs/connection-pool-exhaustion.md#4-operator-signals) for what to check and how to recover
   - `redis_connection_failure` — Redis health check or client connection error
   - `cache_unavailable` — idempotency cache unavailable during a mutation request
+
+- **Settlement rejections**: every refused release, milestone release or failed
+  payout is stored in `SettlementRejection` with a `reasonCode` and counted in
+  `settlement_rejections_total{kind,reason_code}`. Admins can list them with
+  `GET /api/admin/payouts/rejections?tradeId=&reasonCode=&limit=`. Codes are
+  defined in `backend/src/services/settlementRejection.service.ts`. Requests for
+  trades that do not exist are not recorded.
+- **Notification delivery**: the notification worker delivers each job once even
+  if it restarts mid-job. In-app rows are unique by `deliveryKey`; SMS sends are
+  claimed in `NotificationDelivery` first. A claim left `IN_PROGRESS` means the
+  worker stopped mid-send, so the text may or may not have gone out; it is not
+  re-sent automatically. To re-send one, set its `status` to `FAILED` and replay
+  the job with the same `deliveryKey`.
 
 ## 6. Wallet Route Security and Bootstrap Parity
 
@@ -180,12 +195,21 @@ Mutation endpoints support idempotency via the `Idempotency-Key` header.
 
 - `IPFS_GATEWAY_URLS`: comma-separated gateway base URLs to try for stream fallback
 - `IPFS_GATEWAY_ALLOWLIST`: comma-separated allowed gateway hostnames
-- `IPFS_STREAM_TIMEOUT_MS`: per-stream request timeout (default `5000`)
+- `IPFS_STREAM_TIMEOUT_MS`: time one gateway gets to return response headers (default `5000`, max `60000`)
+- `IPFS_STREAM_TOTAL_TIMEOUT_MS`: time all gateways share to return response headers (default `15000`, max `120000`)
+- `IPFS_STREAM_IDLE_TIMEOUT_MS`: longest wait for the next chunk once streaming; a paused viewer does not count (default `30000`, max `120000`)
 - `IPFS_GATEWAY_CIRCUIT_FAILURE_THRESHOLD`: failures before opening stream gateway circuit (default `3`)
 - `IPFS_GATEWAY_CIRCUIT_COOLDOWN_MS`: stream circuit open duration (default `30000`)
-- `IPFS_UPLOAD_TIMEOUT_MS`: upload timeout for Pinata calls (default `10000`)
+- `IPFS_UPLOAD_TIMEOUT_MS`: timeout for one Pinata upload attempt (default `10000`, max `120000`)
+- `IPFS_UPLOAD_TOTAL_TIMEOUT_MS`: time an upload gets including retries (default `30000`, max `300000`)
 - `IPFS_PINATA_CIRCUIT_FAILURE_THRESHOLD`: failures before opening upload circuit (default `3`)
 - `IPFS_PINATA_CIRCUIT_COOLDOWN_MS`: upload circuit open duration (default `30000`)
+
+Timeouts must be positive integers within the maximums above; `0` (which axios
+treats as "no timeout") fails validation at boot. A timed-out request is logged
+with `timedOut`, `timeoutMs` and `elapsedMs`, and raises
+`EvidenceStorageTimeoutError`. Timed-out uploads are not retried because Pinata
+may still finish pinning the file.
 
 ## 12. PII Minimization and Retention
 

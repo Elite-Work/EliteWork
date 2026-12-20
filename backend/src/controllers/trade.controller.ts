@@ -14,6 +14,12 @@ import {
   DisputeTradeStatusError,
   DisputeCategoryValidationError,
 } from "../services/trade.service";
+import {
+  SettlementRejectionCode,
+  SettlementRejectionInput,
+  SettlementRejectionService,
+  settlementRejectionService as defaultSettlementRejectionService,
+} from "../services/settlementRejection.service";
 import { AppError, ErrorCode } from "../errors/errorCodes";
 import { getMediatorAllowlist } from "../lib/accessControl";
 import {
@@ -33,6 +39,7 @@ interface CreateTradeBody {
   amountUsdc?: unknown;
   buyerLossBps?: unknown;
   sellerLossBps?: unknown;
+  commodity?: unknown;
 }
 
 function parseAdminPubkeys(): Set<string> {
@@ -59,6 +66,10 @@ export class TradeController {
   constructor(
     private readonly tradeService: TradeService = new TradeService(),
     private readonly contractService: ContractService = new ContractService(),
+    private readonly settlementRejections: Pick<
+      SettlementRejectionService,
+      "record"
+    > = defaultSettlementRejectionService,
   ) {}
 
   public createTrade = async (
@@ -76,7 +87,8 @@ export class TradeController {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid buyer wallet address", 400);
       }
 
-      const { sellerAddress, amountUsdc, buyerLossBps, sellerLossBps } = req.body as CreateTradeBody;
+      const { sellerAddress, amountUsdc, buyerLossBps, sellerLossBps, commodity } = req.body as CreateTradeBody;
+      const normalizedCommodity = this.normalizeCommodity(commodity);
       if (!this.isValidPublicKey(sellerAddress)) {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid sellerAddress", 400);
       }
@@ -125,6 +137,7 @@ export class TradeController {
         amountUsdc: normalizedAmountUsdc,
         buyerLossBps: buyerBps,
         sellerLossBps: sellerBps,
+        commodity: normalizedCommodity,
       });
 
       return res.status(201).json({ tradeId, unsignedXdr });
@@ -189,6 +202,7 @@ export class TradeController {
             amountUsdc: prepared.amountUsdc,
             buyerLossBps: prepared.buyerLossBps,
             sellerLossBps: prepared.sellerLossBps,
+            commodity: prepared.commodity,
           });
           created.push({ index, tradeId, unsignedXdr });
           createdAmounts.push(prepared.amountUsdc);
@@ -253,6 +267,7 @@ export class TradeController {
     amountUsdc: string;
     buyerLossBps: number;
     sellerLossBps: number;
+    commodity: string | null;
   } {
     if (!this.isValidPublicKey(row.sellerAddress)) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid sellerAddress", 400);
@@ -280,7 +295,20 @@ export class TradeController {
       amountUsdc: normalizedAmountUsdc,
       buyerLossBps: row.buyerLossBps,
       sellerLossBps: row.sellerLossBps,
+      commodity: this.normalizeCommodity(row.commodity),
     };
+  }
+
+  /**
+   * Commodity is optional off-chain metadata used for search (#504). The zod
+   * schema constrains shape on the route; this guards direct controller use
+   * and keeps an absent value as `null` rather than `undefined`.
+   */
+  private normalizeCommodity(value: unknown): string | null {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return null;
+    return trimmed.slice(0, 100);
   }
 
   public buildDepositTx = async (
@@ -399,18 +427,39 @@ export class TradeController {
       return;
     }
 
+    // `id` may be the numeric row id; switched to the canonical id once loaded.
+    let tradeId = id;
+    const recordRejection = (
+      reasonCode: SettlementRejectionCode,
+      message: string,
+      details?: SettlementRejectionInput["details"],
+    ) => {
+      // Not awaited: diagnostics must not delay the response.
+      void this.settlementRejections.record({
+        tradeId,
+        kind: "RELEASE",
+        requestedBy: caller,
+        reasonCode,
+        message,
+        details,
+      });
+    };
+
     try {
       const trade = await this.tradeService.getTradeById(id, caller);
       if (!trade) {
         next(new AppError(ErrorCode.TRADE_NOT_FOUND, "Trade not found", 404));
         return;
       }
+      tradeId = trade.tradeId;
 
       if (trade.status !== TradeStatus.DELIVERED) {
+        const message = `Trade must be DELIVERED to release funds (current: ${trade.status})`;
+        recordRejection("INVALID_TRADE_STATUS", message, { currentStatus: trade.status });
         next(
           new AppError(
             ErrorCode.TRADE_INVALID_STATUS,
-            `Trade must be DELIVERED to release funds (current: ${trade.status})`,
+            message,
             400,
             { currentStatus: trade.status },
           ),
@@ -419,13 +468,19 @@ export class TradeController {
       }
 
       if (!isBuyerOrAdmin(trade.buyerAddress, caller)) {
-        next(
-          new AppError(ErrorCode.TRADE_ACCESS_DENIED, "Only the buyer or an admin may release funds", 403),
-        );
+        const message = "Only the buyer or an admin may release funds";
+        recordRejection("CALLER_NOT_AUTHORIZED", message);
+        next(new AppError(ErrorCode.TRADE_ACCESS_DENIED, message, 403));
         return;
       }
 
-      const unsignedXdr = await buildReleaseFundsTx(trade, caller);
+      let unsignedXdr: string;
+      try {
+        unsignedXdr = await buildReleaseFundsTx(trade, caller);
+      } catch (error) {
+        recordRejection("TX_BUILD_FAILED", error instanceof Error ? error.message : String(error));
+        throw error;
+      }
       res.status(200).json({ unsignedXdr });
     } catch (error) {
       if (error instanceof AppError) {
@@ -433,6 +488,7 @@ export class TradeController {
         return;
       }
       if (error instanceof TradeAccessDeniedError) {
+        recordRejection("CALLER_NOT_AUTHORIZED", "Caller is not a party to this trade");
         next(new AppError(ErrorCode.TRADE_ACCESS_DENIED, "Forbidden", 403));
         return;
       }

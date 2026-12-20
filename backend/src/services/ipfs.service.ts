@@ -18,6 +18,38 @@ export class ServiceUnavailableError extends Error {
     }
 }
 
+export type EvidenceStorageOperation = "upload" | "stream_headers" | "stream_body";
+
+/**
+ * An evidence-storage request hit its time limit. Still a 503
+ * {@link ServiceUnavailableError} to callers; the extra fields tell operators
+ * which phase stalled and which limit it hit.
+ */
+export class EvidenceStorageTimeoutError extends ServiceUnavailableError {
+    readonly reason = "EVIDENCE_STORAGE_TIMEOUT";
+
+    constructor(
+        readonly operation: EvidenceStorageOperation,
+        readonly timeoutMs: number,
+        readonly elapsedMs: number,
+    ) {
+        super(`Evidence storage ${operation} timed out after ${elapsedMs}ms. Please retry shortly.`);
+        this.name = "EvidenceStorageTimeoutError";
+    }
+}
+
+/**
+ * Internal marker for an upload attempt that ran out of time. It carries no
+ * `status`, so `retryAsync` treats it as non-retryable: Pinata may still finish
+ * pinning the file, and re-sending it would only add load to a slow upstream.
+ */
+class UploadAttemptTimeoutError extends Error {
+    constructor(readonly timeoutMs: number) {
+        super("IPFS upload timeout");
+        this.name = "UploadAttemptTimeoutError";
+    }
+}
+
 export class IPFSService {
     private pinataCircuit: CircuitBreaker;
 
@@ -35,7 +67,7 @@ export class IPFSService {
 
     private async withTimeout<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
         return await new Promise<T>((resolve, reject) => {
-            const handle = setTimeout(() => reject(new Error("IPFS upload timeout")), timeoutMs);
+            const handle = setTimeout(() => reject(new UploadAttemptTimeoutError(timeoutMs)), timeoutMs);
             operation
                 .then((value) => {
                     clearTimeout(handle);
@@ -71,8 +103,10 @@ export class IPFSService {
 
                     TracingHelper.addEvent('ipfs_upload_start', { filename, size: buffer.length });
 
+                    const startedAt = Date.now();
                     try {
-                        const timeoutMs = this.getUploadTimeoutMs();
+                        const attemptTimeoutMs = this.getUploadTimeoutMs();
+                        const totalTimeoutMs = runtimeEnvValue("IPFS_UPLOAD_TOTAL_TIMEOUT_MS");
                         const result = await retryAsync(
                             () =>
                                 this.withTimeout(
@@ -80,10 +114,18 @@ export class IPFSService {
                                         pinataMetadata: { name: filename },
                                         pinataOptions: { cidVersion: 1 },
                                     }),
-                                    timeoutMs,
+                                    // A late retry only gets what is left of the total budget.
+                                    Math.max(
+                                        1,
+                                        Math.min(
+                                            attemptTimeoutMs,
+                                            totalTimeoutMs - (Date.now() - startedAt),
+                                        ),
+                                    ),
                                 ),
                             {
                                 backoffMs: [1000, 2000, 4000, 8000],
+                                budgetMs: totalTimeoutMs,
                                 operationName: "ipfs.upload",
                             },
                         );
@@ -109,8 +151,11 @@ export class IPFSService {
 
                         return result.IpfsHash;
                     } catch (err) {
+                        const timeout = err instanceof UploadAttemptTimeoutError ? err : null;
+                        const elapsedMs = Date.now() - startedAt;
                         span.setAttributes({
                             'ipfs.upload_success': false,
+                            'ipfs.timed_out': timeout !== null,
                             'ipfs.error': err instanceof Error ? err.message : 'Unknown error',
                         });
 
@@ -119,7 +164,20 @@ export class IPFSService {
                             filename 
                         });
 
-                        appLogger.error({ err, filename }, "[IPFSService] Pinata upload failed");
+                        appLogger.error(
+                            {
+                                err,
+                                filename,
+                                size: buffer.length,
+                                timedOut: timeout !== null,
+                                elapsedMs,
+                                ...(timeout ? { timeoutMs: timeout.timeoutMs } : {}),
+                            },
+                            "[IPFSService] Pinata upload failed",
+                        );
+                        if (timeout) {
+                            throw new EvidenceStorageTimeoutError("upload", timeout.timeoutMs, elapsedMs);
+                        }
                         throw new ServiceUnavailableError();
                     }
                 },

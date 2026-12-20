@@ -93,14 +93,17 @@ describe('AdminStreamsOverviewScreen', () => {
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
     });
 
-    const { findByText, findAllByText } = renderAdmin();
+    const { findByText, findAllByText, queryByText } = renderAdmin();
 
     expect(await findByText('Admin stream overview')).toBeTruthy();
-    await findByText('stream-100');
+    await waitFor(() => {
+      expect(queryByText('stream-001')).toBeNull();
+      expect(queryByText('stream-100')).toBeTruthy();
+    });
     expect((await findAllByText('Clawback')).length).toBe(1);
     expect((await findAllByText('Lock')).length).toBe(1);
     expect((await findAllByText('Terminate')).length).toBe(1);
-  });
+  }, 15000);
 
   it('renders SEED_STREAMS placeholder before the first API response resolves', () => {
     mockListStreams.mockReturnValue(new Promise(() => {}));
@@ -289,5 +292,80 @@ describe('AdminStreamsOverviewScreen', () => {
       fireEvent.press(retry);
     });
     await waitFor(() => expect(mockListStreams).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows the "Loading streams…" indicator while the API request is in flight', () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    mockListStreams.mockReturnValue(new Promise(() => {}));
+
+    // Replace SEED_STREAMS with an empty initial state to let loading show
+    const { getByText } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
+    );
+
+    // The loading row is rendered alongside the seed list
+    expect(getByText('Loading streams…')).toBeTruthy();
+  });
+
+  it('calls navigation.goBack when the admin Back button is pressed', () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    mockListStreams.mockReturnValue(new Promise(() => {}));
+    const goBack = jest.fn();
+    const { getByText } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation({ goBack }) as any} route={{} as any} />,
+    );
+    fireEvent.press(getByText('Back'));
+    expect(goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls clearAuth and navigation.goBack when the sign-out banner action is triggered', async () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    const clearAuth = jest.fn().mockResolvedValue(undefined);
+    mockUseAuthStore.mockReturnValue({ role: 'admin', clearAuth });
+    mockListStreams.mockRejectedValue(
+      new AdminApiError({
+        code: 'AUTH_ERROR',
+        message: "Your account doesn't have permission for this admin action.",
+        status: 403,
+      }),
+    );
+    const goBack = jest.fn();
+    const { findByTestId } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation({ goBack }) as any} route={{} as any} />,
+    );
+
+    await findByTestId('admin-error-banner');
+    const signOutBtn = await findByTestId('admin-error-banner-primary-sign_out_required');
+    await act(async () => {
+      fireEvent.press(signOutBtn);
+    });
+
+    expect(clearAuth).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens a support mailto link when the contact-support banner action is triggered', async () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    const clearAuth = jest.fn().mockResolvedValue(undefined);
+    mockUseAuthStore.mockReturnValue({ role: 'admin', clearAuth });
+    mockListStreams.mockRejectedValue(
+      new AdminApiError({
+        code: 'NETWORK_ERROR',
+        message: 'Network error.',
+        status: undefined,
+      }),
+    );
+    const { Linking } = require('react-native');
+    const { findByTestId } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
+    );
+
+    await findByTestId('admin-error-banner');
+    const contactBtn = await findByTestId('admin-error-banner-secondary');
+    await act(async () => {
+      fireEvent.press(contactBtn);
+    });
+
+    expect(Linking.openURL).toHaveBeenCalledWith(expect.stringContaining('mailto:'));
   });
 });

@@ -1,0 +1,88 @@
+# db-replication-lag-rules.yml
+#
+# Correlates PostgreSQL / Aurora read-replica replication lag against
+# trade-write volume so operators can distinguish normal write-burst pressure
+# from stalled or saturated replicas.
+#
+# Privacy: series carry only infrastructure labels (cluster/instance/replica_role)
+# and never include participant wallet addresses, emails, or trade IDs.
+#
+# Runbook: docs/runbooks/db-replication-lag.md
+
+groups:
+  - name: db_replication_lag_recorded
+    interval: 30s
+    rules:
+      # Trade lifecycle write volume per second over a 5m rolling window.
+      - record: db:trade_write_rate:rate5m
+        expr: |
+          sum(rate(amana_trades_total{event=~"created|funded|delivered|released|disputed|refunded"}[5m]))
+            or vector(0)
+
+      # Maximum observed replica replay lag in seconds across Postgres/Aurora
+      # exporters and app-level replication lag histograms.
+      - record: db:replication_lag_seconds:max
+        expr: |
+          max(
+            pg_replication_lag
+              or pg_stat_replication_replay_lag_seconds
+              or histogram_quantile(0.95, sum(rate(db_replication_lag_seconds_bucket[5m])) by (le))
+          ) or vector(0)
+
+      # Replication lag normalized by concurrent trade-write volume (seconds of
+      # lag per trade write/sec). High values at low write volume indicate a
+      # replica stall or network/disk issue rather than write burst saturation.
+      - record: db:replication_lag_per_trade_write:ratio5m
+        expr: |
+          db:replication_lag_seconds:max / clamp_min(db:trade_write_rate:rate5m, 0.01)
+
+  - name: db_replication_lag_alerts
+    rules:
+      - alert: DBReplicationLagWarning
+        expr: |
+          db:replication_lag_seconds:max > 5
+            and db:trade_write_rate:rate5m > 0
+        for: 5m
+        labels:
+          severity: ticket
+          owner: platform-db-oncall
+          runbook: docs/runbooks/db-replication-lag.md
+        annotations:
+          summary: "Database replication lag elevated under active trade writes"
+          description: >-
+            Max replica lag is {{ $value | humanizeDuration }} (> 5s warning
+            threshold) while trade writes are active. Inspect replica CPU/IOPS
+            and correlate with db:trade_write_rate:rate5m.
+
+      - alert: DBReplicationLagCritical
+        expr: |
+          db:replication_lag_seconds:max > 30
+            or (db:replication_lag_seconds:max > 15 and db:trade_write_rate:rate5m > 5)
+        for: 2m
+        labels:
+          severity: page
+          owner: platform-db-oncall
+          runbook: docs/runbooks/db-replication-lag.md
+        annotations:
+          summary: "Critical database replication lag threatens read consistency and failover RPO"
+          description: >-
+            Max replica lag reached {{ $value | humanizeDuration }} (critical
+            threshold: > 30s sustained, or > 15s when trade write rate > 5/s).
+            Follow docs/runbooks/db-replication-lag.md immediately.
+
+      - alert: DBReplicationLagPerWriteSpike
+        expr: |
+          db:replication_lag_seconds:max > 2
+            and db:replication_lag_per_trade_write:ratio5m > 10
+        for: 10m
+        labels:
+          severity: ticket
+          owner: platform-db-oncall
+          runbook: docs/runbooks/db-replication-lag.md
+        annotations:
+          summary: "Replica lag is disproportionate to trade-write volume"
+          description: >-
+            Normalized lag-per-trade-write ratio is {{ printf "%.2f" $value }}
+            (> 10s per write/s) with lag > 2s, indicating replica saturation,
+            long-running read queries, or WAL replay contention rather than
+            normal write bursts.

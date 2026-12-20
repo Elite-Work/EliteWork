@@ -1,12 +1,14 @@
-import { ExpoConfig, getDefaultConfig } from 'expo/config';
+import type { ExpoConfig } from 'expo/config';
 
 // Deep-link scheme + universal/app-link hosts. Keep in step with
 // src/constants/links.ts and frontend/public/.well-known/* (issue #261).
 const APP_SCHEME = 'amanavault';
 const LINK_HOSTS = ['amanavault.app', 'www.amanavault.app'];
 
+// Complete dynamic Expo config — `expo/config` in SDK 52 does not export
+// `getDefaultConfig`, so every field is stated here explicitly (superset of
+// the values previously mirrored in app.json).
 const config: ExpoConfig = {
-  ...getDefaultConfig(__dirname),
   name: 'Amana',
   slug: 'amana-mobile',
   version: '0.1.0',
@@ -19,6 +21,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTabletMode: true,
     bundleIdentifier: 'com.amana.mobile',
+    scheme: APP_SCHEME,
     associatedDomains: LINK_HOSTS.map((h) => `applinks:${h}`),
     infoPlist: {
       NSCameraUsageDescription:
@@ -31,6 +34,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.amana.mobile',
+    scheme: APP_SCHEME,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#ffffff',
@@ -56,6 +60,7 @@ const config: ExpoConfig = {
         category: ['BROWSABLE', 'DEFAULT'],
       },
     ],
+    permissions: ['android.permission.ACCESS_COARSE_LOCATION'],
   },
   web: {
     favicon: './assets/favicon.png',

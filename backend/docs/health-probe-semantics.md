@@ -105,6 +105,9 @@ circuit-breaker states.
 
 Returns `200` for `healthy` and `degraded`; `503` for `unhealthy`.
 
+A saturated database connection pool (`checks.databasePool`) reports `degraded`.
+See [connection-pool-exhaustion.md](./connection-pool-exhaustion.md#4-operator-signals).
+
 ---
 
 ## Kubernetes Manifest Example

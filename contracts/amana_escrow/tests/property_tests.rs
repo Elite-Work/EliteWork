@@ -16,18 +16,17 @@ use std::env as stdenv;
 // Seed / iteration helpers
 // ---------------------------------------------------------------------------
 
+/// Seed used when AMANA_PROP_SEED is unset.
+const DEFAULT_SEED: u64 = 42;
+
 fn get_seed() -> u64 {
     stdenv::var("AMANA_PROP_SEED")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| {
-            // Derive a stable-ish seed from the wall clock so different CI runs
-            // still vary, but the value is always printed for replay.
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(42)
-        })
+        // Fixed default: these properties drive a real `Env`, so every case is
+        // written to `test_snapshots/` and a wall-clock seed rewrote that golden
+        // output on every run (#302). Set AMANA_PROP_SEED to explore other seeds.
+        .unwrap_or(DEFAULT_SEED)
 }
 
 fn get_iterations() -> usize {
@@ -47,7 +46,6 @@ struct PropEnv {
     usdc_id: Address,
     #[allow(dead_code)]
     admin: Address,
-    treasury: Address,
 }
 
 impl PropEnv {
@@ -67,7 +65,6 @@ impl PropEnv {
             contract_id,
             usdc_id,
             admin,
-            treasury,
         }
     }
 
@@ -102,11 +99,17 @@ impl PropEnv {
         client.resolve_dispute(&trade_id, &mediator, &seller_gets_bps);
 
         let tok = token::Client::new(&self.env, &self.usdc_id);
-        (
-            tok.balance(&seller),
-            tok.balance(&buyer),
-            tok.balance(&self.treasury),
-        )
+        // The platform fee is accrued in contract storage and stays in the
+        // escrow until the admin withdraws it (`withdraw_fees`), so it is not
+        // paid to the treasury during settlement. It is therefore reported as
+        // the accrued fee, and the escrow must still hold exactly that much.
+        let fee = client.get_accrued_fees();
+        assert_eq!(
+            tok.balance(&self.contract_id),
+            fee,
+            "[#382] escrow must hold exactly the accrued platform fee"
+        );
+        (tok.balance(&seller), tok.balance(&buyer), fee)
     }
 }
 

@@ -312,6 +312,23 @@ describe('env config — typed bad-shape paths', () => {
     expect(issues.map((i) => i.key)).toContain('IPFS_URL_TTL_SECONDS');
   });
 
+  it.each([
+    ['IPFS_UPLOAD_TIMEOUT_MS', 120_000],
+    ['IPFS_UPLOAD_TOTAL_TIMEOUT_MS', 300_000],
+    ['IPFS_STREAM_TIMEOUT_MS', 60_000],
+    ['IPFS_STREAM_TOTAL_TIMEOUT_MS', 120_000],
+    ['IPFS_STREAM_IDLE_TIMEOUT_MS', 120_000],
+  ])('keeps %s between 1 and %i', (key, max) => {
+    const failingKeys = (value: string) =>
+      collectEnvIssues({ ...VALID_BASE, [key]: value }).map((i) => i.key);
+
+    expect(failingKeys('1')).not.toContain(key);
+    expect(failingKeys(String(max))).not.toContain(key);
+    expect(failingKeys('0')).toContain(key);
+    expect(failingKeys('-1')).toContain(key);
+    expect(failingKeys(String(max + 1))).toContain(key);
+  });
+
   it('fails when WEBHOOK_URL is malformed', () => {
     const issues = collectEnvIssues({ ...VALID_BASE, WEBHOOK_URL: 'not-a-url' });
     expect(issues.map((i) => i.key)).toContain('WEBHOOK_URL');

@@ -823,6 +823,10 @@
         {
           "name": "timestamp",
           "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
         }
       ]
     },
@@ -830,7 +834,7 @@
       "name": "TradeUnfrozen",
       "rustStruct": "TradeUnfrozenEvent",
       "topics": [
-        "TRDUNF"
+        "TRDUFZ"
       ],
       "fields": [
         {
@@ -844,6 +848,10 @@
         {
           "name": "timestamp",
           "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
         }
       ]
     }

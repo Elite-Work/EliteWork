@@ -5,6 +5,10 @@ import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
 import { EvidenceStorageTimeoutError, IPFSService, ServiceUnavailableError } from "./ipfs.service";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
+import {
+    getCooperativeIdsForWallet,
+    getCooperativeMemberWallets,
+} from "../lib/cooperativeAccess";
 import { evaluateEvidenceRetention, hasActiveDispute } from "../lib/evidenceRetention";
 import { env, runtimeEnvValue } from "../config/env";
 import { appLogger } from "../middleware/logger";
@@ -57,6 +61,28 @@ export class EvidenceScanError extends Error {
     constructor(message = "Evidence scan service unavailable") {
         super(message);
         this.name = "EvidenceScanError";
+    }
+}
+
+export type EvidenceQuotaScope = "account" | "cooperative";
+
+export class EvidenceUploadQuotaExceededError extends Error {
+    status = 429;
+    constructor(
+        readonly scope: EvidenceQuotaScope,
+        readonly limit: number,
+        readonly windowMs: number,
+    ) {
+        super("Evidence upload quota exceeded");
+        this.name = "EvidenceUploadQuotaExceededError";
+    }
+}
+
+export class EvidenceUploadQuotaUnavailableError extends Error {
+    status = 503;
+    constructor() {
+        super("Evidence upload quota check unavailable");
+        this.name = "EvidenceUploadQuotaUnavailableError";
     }
 }
 
@@ -259,9 +285,38 @@ function isAxiosTimeout(error: unknown): boolean {
     return code === "ECONNABORTED" || code === "ETIMEDOUT";
 }
 
+/**
+ * Sanitize an uploaded filename before it reaches IPFS metadata, logs, or the
+ * database. Strips path traversal, HTML tags, control characters, and shell/
+ * log-injection punctuation, and falls back to a safe default if nothing
+ * usable remains. The result is always <= 255 chars.
+ */
+export function sanitizeEvidenceFilename(rawName: string, mimetype: string): string {
+    const extension = mimetype === "video/webm" ? ".webm" : ".mp4";
+    const raw = typeof rawName === "string" ? rawName : "";
+    // Strip HTML tags before splitting on path separators: closing tags like
+    // `</script>` contain a slash that must not be mistaken for a path.
+    const withoutTags = raw.replace(/<[^>]*>/g, "");
+    const basename = withoutTags.split(/[\\/]/).pop() ?? "";
+
+    const baseWithoutExtension = basename
+        .replace(/\.(?:mp4|webm)$/i, "")
+        .replace(/[^A-Za-z0-9._-]+/g, "")
+        .replace(/\.{2,}/g, ".")
+        .replace(/^\.+|\.+$/g, "");
+
+    if (!baseWithoutExtension || baseWithoutExtension === "evidence") {
+        return `evidence${extension}`;
+    }
+
+    const maxBaseLength = 255 - extension.length;
+    const clipped = baseWithoutExtension.slice(0, maxBaseLength);
+    return `${clipped}${extension}`;
+}
+
 type EvidenceDatabase = {
     trade: Pick<PrismaClient["trade"], "findUnique">;
-    tradeEvidence: Pick<PrismaClient["tradeEvidence"], "findMany" | "create">;
+    tradeEvidence: Pick<PrismaClient["tradeEvidence"], "findMany" | "create" | "count">;
 };
 
 export class EvidenceService {
@@ -358,18 +413,23 @@ export class EvidenceService {
             throw new EvidenceValidationError("File too large");
         }
 
+        // Cap cumulative uploads per account and per cooperative before any
+        // IPFS work happens. Checks fail closed if the count cannot be read.
+        await this.assertUploadQuota(caller);
+
         const scan = await this.runEvidenceScan(file);
         if (!scan.clean) {
             throw new EvidenceValidationError(scan.reason || "Evidence blocked by malware scanner");
         }
 
-        const cid = await this.ipfs.uploadFile(file.buffer, file.originalname);
+        const safeFilename = sanitizeEvidenceFilename(file.originalname, file.mimetype);
+        const cid = await this.ipfs.uploadFile(file.buffer, safeFilename);
 
         const record = await this.prisma.tradeEvidence.create({
             data: {
                 tradeId,
                 cid,
-                filename: file.originalname,
+                filename: safeFilename,
                 mimeType: file.mimetype,
                 uploadedBy: caller,
             },
@@ -380,6 +440,67 @@ export class EvidenceService {
             cid,
             ipfsUrl: this.resolveGatewayUrl(cid),
         };
+    }
+
+    /**
+     * Enforce cumulative upload caps for an account and every cooperative the
+     * account belongs to within EVIDENCE_UPLOAD_QUOTA_WINDOW_MS.
+     *
+     * Fails closed: an unreadable/invalid count raises
+     * EvidenceUploadQuotaUnavailableError instead of allowing the upload.
+     * Error logs contain no wallet address or cooperative ID.
+     */
+    async assertUploadQuota(callerAddress: string): Promise<void> {
+        const caller = callerAddress.trim().toLowerCase();
+        const windowMs = runtimeEnvValue("EVIDENCE_UPLOAD_QUOTA_WINDOW_MS");
+        const accountLimit = runtimeEnvValue("EVIDENCE_ACCOUNT_UPLOAD_LIMIT");
+        const cooperativeLimit = runtimeEnvValue("EVIDENCE_COOPERATIVE_UPLOAD_LIMIT");
+        const since = new Date(Date.now() - windowMs);
+
+        const countUploads = async (wallets: string[]): Promise<number> => {
+            const uniqueWallets = [...new Set(wallets.map((wallet) => wallet.trim().toLowerCase()).filter(Boolean))];
+            if (uniqueWallets.length === 0) return 0;
+            try {
+                const counter = this.prisma.tradeEvidence?.count;
+                if (typeof counter !== "function") {
+                    throw new Error("TradeEvidence counter unavailable");
+                }
+                const count = await counter.call(this.prisma.tradeEvidence, {
+                    where: {
+                        uploadedBy: { in: uniqueWallets },
+                        createdAt: { gte: since },
+                    },
+                });
+                if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
+                    throw new Error("Invalid TradeEvidence counter result");
+                }
+                return count;
+            } catch (err) {
+                appLogger.error(
+                    { errorName: err instanceof Error ? err.name : "UnknownError" },
+                    "[EvidenceService] Evidence upload quota check failed",
+                );
+                throw new EvidenceUploadQuotaUnavailableError();
+            }
+        };
+
+        const accountCount = await countUploads([caller]);
+        if (accountCount >= accountLimit) {
+            throw new EvidenceUploadQuotaExceededError("account", accountLimit, windowMs);
+        }
+
+        for (const cooperativeId of getCooperativeIdsForWallet(caller)) {
+            const wallets = getCooperativeMemberWallets(cooperativeId);
+            wallets.push(caller);
+            const cooperativeCount = await countUploads(wallets);
+            if (cooperativeCount >= cooperativeLimit) {
+                throw new EvidenceUploadQuotaExceededError(
+                    "cooperative",
+                    cooperativeLimit,
+                    windowMs,
+                );
+            }
+        }
     }
 
     /**

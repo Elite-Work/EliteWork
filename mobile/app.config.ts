@@ -1,4 +1,9 @@
 import type { ExpoConfig } from 'expo/config';
+import { assertProductionMobileEnvironment } from './src/constants/stellarNetwork';
+
+// Issue #815: fail the production build if the resolved Stellar/API config
+// would embed a testnet or otherwise insecure endpoint.
+assertProductionMobileEnvironment(process.env);
 
 // Deep-link scheme + universal/app-link hosts. Keep in step with
 // src/constants/links.ts and frontend/public/.well-known/* (issue #261).

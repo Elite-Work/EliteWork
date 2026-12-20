@@ -53,6 +53,27 @@ export function getCooperativeMembers(cooperativeId: string): string[] {
   return set ? [...set] : [];
 }
 
+/** All wallets associated with a cooperative: members plus cooperative admins. */
+export function getCooperativeMemberWallets(cooperativeId: string): string[] {
+  const id = cooperativeId.trim().toLowerCase();
+  const members = parsePairs(cooperativeMembersRaw()).get(id) ?? new Set<string>();
+  const admins = parsePairs(cooperativePairsRaw()).get(id) ?? new Set<string>();
+  return [...new Set([...members, ...admins])];
+}
+
+/** Cooperative IDs (lowercase) that a wallet belongs to as member or admin. */
+export function getCooperativeIdsForWallet(address: string): string[] {
+  const wallet = address.trim().toLowerCase();
+  if (!wallet) return [];
+  const ids = new Set<string>();
+  for (const source of [cooperativeMembersRaw(), cooperativePairsRaw()]) {
+    for (const [cooperativeId, wallets] of parsePairs(source)) {
+      if (wallets.has(wallet)) ids.add(cooperativeId);
+    }
+  }
+  return [...ids].sort();
+}
+
 /** True when `address` is a cooperative-admin of `cooperativeId`. */
 export function isCooperativeAdmin(cooperativeId: string, address: string): boolean {
   if (!address) return false;

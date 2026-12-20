@@ -70,9 +70,23 @@ No admin identity (wallet address) is included in this event's metadata;
 ever passed in.
 
 ## Privacy Rules
-- Redact values for keys that include `email`, `name`, `address`, `wallet`, `token`, `jwt`, `session`, `ip`, or `phone`.
-- Redact any string that matches common email, IP address, or wallet address patterns.
+- Redact values for keys that include `email`, `name`, `address`, `wallet`,
+  `token`, `jwt`, `session`, `ip`, `phone`, `tradeId`, `tradeHash`, `peerId`,
+  `userId`, `accountId`, `publicKey`, `txHash`, `transactionHash`, `escrowId`,
+  or `orderId` (case- and separator-insensitive).
+- Redact any string that matches email, IP address, wallet address (including
+  Stellar `G...`/`S...` addresses), or UUID/trade-id patterns.
+- `api_failure.endpoint` strips query strings/fragments and replaces numeric,
+  UUID, wallet, or opaque identifier path segments with `:id`.
 - Preserve only non-sensitive metadata useful for debugging and funnel analysis.
+
+## Backend analytics payloads
+
+`backend/src/services/analytics.service.ts` omits user and trade identifiers
+from emitted and persisted analytics events. `userId`/`tradeId` arguments are
+accepted only for call-site compatibility and are never included in the
+payload. Metadata keys and values that look like wallet, peer, account, or
+trade identifiers are removed or redacted before logging.
 
 ## Environment Configuration
 The analytics wrapper supports provider configuration through public environment variables.

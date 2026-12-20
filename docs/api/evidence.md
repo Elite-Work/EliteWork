@@ -41,8 +41,9 @@ of the trade.
 | `404` | Trade not found |
 | `413` | File exceeds the 50 MB size limit |
 | `415` | Unsupported media type — only MP4 and WebM are accepted |
+| `429` | Per-wallet burst rate limit or cumulative account/cooperative upload quota exceeded |
 | `502` | IPFS upload failed |
-| `503` | Evidence scan service unavailable (when `EVIDENCE_SCAN_REQUIRED=true`) |
+| `503` | Evidence scan service unavailable (when `EVIDENCE_SCAN_REQUIRED=true`) or quota counter unavailable |
 
 ### Validation details
 
@@ -54,7 +55,20 @@ of the trade.
    - WebM: bytes 0–3 must be EBML header `0x1A45DFA3`
 3. **Size limit** — Configured via `EVIDENCE_MAX_BYTES` (default `52428800`
    = 50 MB).
-4. **Malware scan** — If `EVIDENCE_SCAN_REQUIRED=true`, the file is scanned
+4. **Upload quotas (#817)** — Before scanning or pinning, the backend counts
+   successful uploads in the rolling window
+   `EVIDENCE_UPLOAD_QUOTA_WINDOW_MS` (default 24 hours) for the caller's
+   account (`EVIDENCE_ACCOUNT_UPLOAD_LIMIT`, default 50) and for every
+   cooperative the caller belongs to via `COOPERATIVE_MEMBERS`/
+   `COOPERATIVE_ADMINS` (`EVIDENCE_COOPERATIVE_UPLOAD_LIMIT`, default 200).
+   At or above a cap the request fails with `429` and `details.scope` of
+   `account` or `cooperative`. The check fails closed with `503` if the count
+   cannot be read; logs include only the scope/limit, never a wallet or
+   cooperative identifier.
+5. **Filename sanitization** — Uploaded filenames are stripped of path
+   components, HTML tags, control characters, and injection punctuation before
+   they reach IPFS metadata, logs, or the database.
+6. **Malware scan** — If `EVIDENCE_SCAN_REQUIRED=true`, the file is scanned
    via the configured `EvidenceScanner` implementation. A failed or
    unavailable scan blocks the upload.
 
@@ -255,6 +269,9 @@ See [errors.md](./errors.md) for:
 | `EVIDENCE_MAX_BYTES` | `52428800` (50 MB) | Maximum upload size |
 | `EVIDENCE_SCAN_REQUIRED` | `false` | Fail closed if scanner unavailable |
 | `EVIDENCE_METADATA_RETENTION_DAYS` | `90` | Metadata retention window |
+| `EVIDENCE_UPLOAD_QUOTA_WINDOW_MS` | `86400000` (24 h) | Rolling window for cumulative upload caps |
+| `EVIDENCE_ACCOUNT_UPLOAD_LIMIT` | `50` | Max uploads per account per window |
+| `EVIDENCE_COOPERATIVE_UPLOAD_LIMIT` | `200` | Max uploads per cooperative per window |
 | `IPFS_GATEWAY_URLS` | (comma-separated) | List of IPFS gateway base URLs for failover |
 | `IPFS_STREAM_TIMEOUT_MS` | `5000` | Time one gateway gets to respond |
 | `IPFS_STREAM_TOTAL_TIMEOUT_MS` | `15000` | Time all gateways share to respond |

@@ -121,6 +121,12 @@ Then select:
 npm run build
 ```
 
+Production builds fail closed if the Stellar network, RPC URL, or API URL
+would embed a testnet or insecure endpoint. Set
+`EXPO_PUBLIC_STELLAR_NETWORK=public` and a public `EXPO_PUBLIC_API_URL` in the
+production build environment. See
+[docs/production-build-security.md](docs/production-build-security.md).
+
 ### Type check
 
 ```bash

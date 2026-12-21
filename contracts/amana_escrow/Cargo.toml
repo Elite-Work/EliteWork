@@ -118,6 +118,12 @@ path = "tests/parity_money_math.rs"
 name = "trade_freeze_tests"
 path = "tests/trade_freeze_tests.rs"
 
+# Issues #802 #803 #804 #805 — mediator authorization, unfunded cancellation,
+# evidence bounds, pause/resume audit events
+[[test]]
+name = "issues_802_803_804_805_tests"
+path = "tests/issues_802_803_804_805_tests.rs"
+
 # Issue #453 — mediator roster / weight ceiling stress cases
 [[test]]
 name = "quorum_stress_tests"

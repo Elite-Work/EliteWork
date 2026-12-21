@@ -196,7 +196,11 @@ Calls that act on a trade without changing its status:
 
 - **Auth:** `caller`.
 - **In `Created`:** buyer, seller or admin may cancel. The trade moves to
-  `Cancelled` and no funds move.
+  `Cancelled` and no escrowed funds move (none were deposited). Pending
+  state is cleared (#803): a pending path-payment intent is removed and
+  the source tokens it pulled are refunded to the buyer, and any freeze,
+  cancel-request, or deadline-extension bookkeeping for the trade is
+  removed.
 - **In `Funded`, called by the admin:** immediate full refund to the buyer.
   The trade moves to `Cancelled`.
 - **In `Funded`, called by the buyer or seller:** records that party's cancel
@@ -209,8 +213,12 @@ Calls that act on a trade without changing its status:
 ### `cancel_by_buyer(trade_id)`
 
 - **Auth:** the trade's buyer.
-- **Transition:** `Created` to `Cancelled`. No funds move.
-- **Event:** `[TCNBYR]`.
+- **Transition:** `Created` to `Cancelled`. No escrowed funds move. Like
+  `cancel_trade` on an unfunded trade, pending path-payment, freeze, and
+  related bookkeeping is cleared, and intent source tokens are refunded
+  to the buyer (#803).
+- **Event:** `[TCNBYR]`. A `cancelled` entry is also appended to the
+  trade history.
 
 ### `refund(trade_id)`
 
@@ -282,7 +290,8 @@ This is the single-mediator path.
 
 This is the quorum path for high-value trades.
 
-- **Auth:** `mediator`, who must be an approved mediator.
+- **Auth:** `mediator`, who must be an *active* mediator — in the registry
+  or holding the legacy mediator slot (#802).
 - **Preconditions:**
   - The trade is `Disputed`.
   - Quorum is enabled and `trade.amount ≥ value_threshold`.
@@ -296,8 +305,8 @@ This is the quorum path for high-value trades.
 
 ### `resolve_dispute_by_fallback(trade_id, caller)`
 
-- **Auth:** `caller`, who must be the buyer, the seller or an approved
-  mediator.
+- **Auth:** `caller`, who must be the buyer, the seller or an *active*
+  mediator (registry or legacy slot, #802).
 - **Preconditions:**
   - The trade is `Disputed` and requires quorum.
   - At least one vote exists.
@@ -309,11 +318,13 @@ This is the quorum path for high-value trades.
 
 ### `submit_evidence(trade_id, caller, ipfs_hash, description_hash)`
 
-- **Auth:** `caller`, who must be the buyer, the seller or an approved
-  mediator.
+- **Auth:** `caller`, who must be the buyer, the seller or an *active*
+  mediator (registry or legacy slot, #802).
 - **Precondition:** the trade is `Disputed`.
 - **Rules:** `ipfs_hash` must be non-empty and `≤ 256` bytes.
-  `description_hash` must be `≤ 256` bytes and may be empty.
+  `description_hash` must be `≤ 256` bytes and may be empty. At most
+  `MAX_EVIDENCE_RECORDS_PER_TRADE` (100) records may be stored per trade;
+  the bound is checked before a new reference is stored (#804).
 - **Effect:** Appends an `EvidenceRecord`. Calls can be repeated.
 - **Event:** `[EVDSUB]`.
 
@@ -362,8 +373,8 @@ trade status.
 
 | Function | Params | Auth | Effect |
 |----------|--------|------|--------|
-| `pause` | `guardian: Address` | `guardian`, who must be a registered guardian | Sets the pause flag. |
-| `unpause` | `guardian: Address` | `guardian`, who must be a registered guardian | Clears the pause flag. |
+| `pause` | `guardian: Address` | `guardian`, who must be a registered guardian | Sets the pause flag and emits `[CTRPAU]` (`guardian`, `timestamp`, `schema_version`). Panics with `"contract is already paused"` if already paused (#805). |
+| `unpause` | `guardian: Address` | `guardian`, who must be a registered guardian | Clears the pause flag and emits `[CTRRES]` (`guardian`, `timestamp`, `schema_version`). Panics with `"contract is not paused"` if not paused (#805). |
 
 The pause flag blocks only `create_trade`, `deposit`, `cancel_trade` and
 `release_funds`.

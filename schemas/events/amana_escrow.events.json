@@ -856,6 +856,48 @@
       ]
     },
     {
+      "name": "ContractPaused",
+      "rustStruct": "ContractPausedEvent",
+      "topics": [
+        "CTRPAU"
+      ],
+      "fields": [
+        {
+          "name": "guardian",
+          "type": "Address"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "ContractResumed",
+      "rustStruct": "ContractResumedEvent",
+      "topics": [
+        "CTRRES"
+      ],
+      "fields": [
+        {
+          "name": "guardian",
+          "type": "Address"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "SettlementReceipt",
       "rustStruct": "SettlementReceiptEvent",
       "topics": [

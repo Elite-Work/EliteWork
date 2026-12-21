@@ -393,6 +393,32 @@ pub struct TradeUnfrozenEvent {
     pub schema_version: u32,
 }
 
+/// Emitted when a guardian pauses the contract (#805).
+///
+/// This is the administrative audit event for the global pause flag: before
+/// it existed `pause()` changed `DataKey::Paused` silently, so indexers and
+/// operators could only infer a pause by polling `is_paused`. Emitted only
+/// on an actual unpaused → paused transition; a redundant `pause()` panics.
+#[contractevent(topics = ["CTRPAU"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractPausedEvent {
+    pub guardian: Address,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
+/// Emitted when a guardian resumes (unpauses) the contract (#805).
+///
+/// The resume counterpart of [`ContractPausedEvent`]. Emitted only on an
+/// actual paused → unpaused transition; a redundant `unpause()` panics.
+#[contractevent(topics = ["CTRRES"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractResumedEvent {
+    pub guardian: Address,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
 /// Emitted alongside the terminal lifecycle event when a trade reaches
 /// `Completed` or `Cancelled`. `receipt_id` is unique per terminal outcome and
 /// can be used by accounting systems to reconcile the settlement.

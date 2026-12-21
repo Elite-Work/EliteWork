@@ -73,7 +73,10 @@ describe("CooperativeService (#779)", () => {
   it("creates a durable pending invitation with normalized wallet and selected role", async () => {
     const prisma = createPrisma();
     prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
-    prisma.cooperativeMember.findUnique.mockResolvedValue(null);
+    prisma.cooperativeMember.findUnique.mockImplementation(async ({ where }: any) => {
+      const wallet = where?.cooperativeId_walletAddress?.walletAddress;
+      return wallet === ADMIN.toLowerCase() ? { role: CooperativeRole.ADMIN } : null;
+    });
     prisma.cooperativeInvitation.findFirst.mockResolvedValue(null);
     prisma.cooperativeInvitation.create.mockImplementation(async ({ data }: any) => data);
 
@@ -92,7 +95,10 @@ describe("CooperativeService (#779)", () => {
   it("returns a conflict when inviting an existing member", async () => {
     const prisma = createPrisma();
     prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
-    prisma.cooperativeMember.findUnique.mockResolvedValue({ id: 1 });
+    prisma.cooperativeMember.findUnique.mockImplementation(async ({ where }: any) => {
+      const wallet = where?.cooperativeId_walletAddress?.walletAddress;
+      return wallet === ADMIN.toLowerCase() ? { role: CooperativeRole.ADMIN } : { id: 1 };
+    });
 
     await expect(new CooperativeService(prisma).inviteMember(
       "coop-pilot-a", ADMIN, MEMBER, CooperativeRole.MEMBER,
@@ -103,7 +109,10 @@ describe("CooperativeService (#779)", () => {
   it("returns a conflict when a pending invitation already exists", async () => {
     const prisma = createPrisma();
     prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
-    prisma.cooperativeMember.findUnique.mockResolvedValue(null);
+    prisma.cooperativeMember.findUnique.mockImplementation(async ({ where }: any) => {
+      const wallet = where?.cooperativeId_walletAddress?.walletAddress;
+      return wallet === ADMIN.toLowerCase() ? { role: CooperativeRole.ADMIN } : null;
+    });
     prisma.cooperativeInvitation.findFirst.mockResolvedValue({ id: 2 });
 
     await expect(new CooperativeService(prisma).inviteMember(
@@ -182,6 +191,8 @@ describe("CooperativeService (#779)", () => {
 
   it("prevents demoting the last admin", async () => {
     const prisma = createPrisma();
+    prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
+    prisma.cooperativeMember.findUnique.mockResolvedValue({ role: CooperativeRole.ADMIN });
     const tx = {
       cooperativeMember: {
         findUnique: jest.fn().mockResolvedValue({ role: CooperativeRole.ADMIN }),
@@ -192,8 +203,40 @@ describe("CooperativeService (#779)", () => {
     prisma.$transaction.mockImplementation((callback: any) => callback(tx));
 
     await expect(new CooperativeService(prisma).changeMemberRole(
-      "coop-pilot-a", ADMIN, CooperativeRole.MEMBER,
+      "coop-pilot-a", ADMIN, CooperativeRole.MEMBER, ADMIN,
     )).rejects.toMatchObject({ statusCode: 409 });
     expect(tx.cooperativeMember.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects invitations from a non-admin member", async () => {
+    const prisma = createPrisma();
+    prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
+    prisma.cooperativeMember.findUnique.mockResolvedValue({ role: CooperativeRole.MEMBER });
+
+    await expect(new CooperativeService(prisma).inviteMember(
+      "coop-pilot-a", ADMIN, MEMBER, CooperativeRole.ADMIN,
+    )).rejects.toMatchObject({ statusCode: 403 });
+    expect(prisma.cooperativeInvitation.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a role change from a non-admin actor", async () => {
+    const prisma = createPrisma();
+    prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
+    prisma.cooperativeMember.findUnique.mockResolvedValue({ role: CooperativeRole.MEMBER });
+
+    await expect(new CooperativeService(prisma).changeMemberRole(
+      "coop-pilot-a", MEMBER, CooperativeRole.ADMIN, ADMIN,
+    )).rejects.toMatchObject({ statusCode: 403 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown role value before any write", async () => {
+    const prisma = createPrisma();
+    prisma.cooperative.findUnique.mockResolvedValue({ id: "coop-pilot-a" });
+
+    await expect(new CooperativeService(prisma).inviteMember(
+      "coop-pilot-a", ADMIN, MEMBER, "OWNER" as unknown as CooperativeRole,
+    )).rejects.toMatchObject({ statusCode: 400 });
+    expect(prisma.cooperativeInvitation.create).not.toHaveBeenCalled();
   });
 });

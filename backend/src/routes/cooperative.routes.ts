@@ -158,13 +158,18 @@ export function createCooperativeRouter(
     authMiddleware,
     validateRequest({ params: cooperativeMemberParamsSchema, body: cooperativeRoleSchema }),
     requirePersistentAdmin,
-    async (req: Request, res: Response, next: NextFunction) => {
+    async (req: AuthRequest, res: Response, next: NextFunction) => {
       try {
         const id = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
         const walletAddress = String(
           Array.isArray(req.params.walletAddress) ? req.params.walletAddress[0] : req.params.walletAddress,
         );
-        const member = await service.changeMemberRole(id, walletAddress, req.body.role);
+        const member = await service.changeMemberRole(
+          id,
+          walletAddress,
+          req.body.role,
+          req.user!.walletAddress,
+        );
         res.status(200).json(member);
       } catch (error) {
         next(error);

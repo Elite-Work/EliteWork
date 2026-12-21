@@ -3917,6 +3917,72 @@
         }
       }
     },
+    "/auth/sessions/revoke-all": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke all active sessions for the authenticated wallet",
+        "description": "Immediately invalidates every JWT issued for the caller by bumping the wallet token generation (credential-compromise response). The caller's current token is invalidated too, so the client must re-authenticate.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INFRA_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All sessions revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message",
+                    "tokenVersion",
+                    "revokedAt"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "tokenVersion": {
+                      "type": "integer"
+                    },
+                    "revokedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "429": {
+            "description": "Rate limit exceeded for session revocation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Revocation storage unavailable; request is rejected fail-closed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/wallet/balance": {
       "get": {
         "tags": [

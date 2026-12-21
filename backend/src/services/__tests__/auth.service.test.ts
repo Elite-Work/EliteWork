@@ -9,6 +9,7 @@ jest.mock('ioredis', () => {
     set: jest.fn(),
     del: jest.fn(),
     exists: jest.fn(),
+    incr: jest.fn(),
     on: jest.fn(),
   };
   const ctor = jest.fn().mockImplementation(() => m);
@@ -44,6 +45,7 @@ describe('AuthService', () => {
     redisMock.set.mockReset();
     redisMock.del.mockReset();
     redisMock.exists.mockReset();
+    redisMock.incr.mockReset();
     (findOrCreateUser as jest.Mock).mockReset();
   });
 
@@ -384,6 +386,78 @@ describe('AuthService', () => {
       await expect(AuthService.refreshToken(token)).rejects.toMatchObject({
         code: ErrorCode.AUTH_ERROR,
         message: expect.stringMatching(/too old/),
+      });
+    });
+  });
+
+  describe('revokeAllSessions (#820)', () => {
+    it('bumps the wallet token version so existing tokens fail validation', async () => {
+      const redisMock = getRedisMock();
+      redisMock.incr.mockResolvedValue(1);
+      redisMock.exists.mockResolvedValue(0);
+      redisMock.get.mockImplementation(async (key: string) =>
+        key === `token_version:${realWallet.toLowerCase()}` ? '1' : null,
+      );
+
+      const now = Math.floor(Date.now() / 1000);
+      const oldToken = jwt.sign(
+        {
+          sub: realWallet.toLowerCase(),
+          walletAddress: realWallet.toLowerCase(),
+          jti: 'pre-compromise-jti',
+          tv: 0,
+          iss: 'amana',
+          aud: 'amana-api',
+          iat: now - 10,
+          exp: now + 3600,
+        },
+        'test-secret',
+      );
+
+      const version = await AuthService.revokeAllSessions(realWallet);
+
+      expect(version).toBe(1);
+      expect(redisMock.incr).toHaveBeenCalledWith(
+        expect.stringContaining(realWallet.toLowerCase()),
+      );
+      await expect(AuthService.validateToken(oldToken)).rejects.toMatchObject({
+        code: ErrorCode.AUTH_ERROR,
+        message: expect.stringMatching(/revoked/),
+      });
+    });
+
+    it('rejects refreshing a token issued before the compromise revocation', async () => {
+      const redisMock = getRedisMock();
+      redisMock.exists.mockResolvedValue(0);
+      redisMock.get.mockImplementation(async (key: string) =>
+        key === `token_version:${realWallet.toLowerCase()}` ? '2' : null,
+      );
+
+      const now = Math.floor(Date.now() / 1000);
+      const oldToken = jwt.sign(
+        {
+          sub: realWallet.toLowerCase(),
+          walletAddress: realWallet.toLowerCase(),
+          jti: 'stale-refresh-jti',
+          tv: 1,
+          iss: 'amana',
+          aud: 'amana-api',
+          iat: now - 10,
+          exp: now + 3600,
+        },
+        'test-secret',
+      );
+
+      await expect(AuthService.refreshToken(oldToken)).rejects.toMatchObject({
+        code: ErrorCode.AUTH_ERROR,
+        message: 'Token revoked',
+      });
+    });
+
+    it('rejects an invalid wallet address', async () => {
+      await expect(AuthService.revokeAllSessions('not-a-wallet')).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+        statusCode: 400,
       });
     });
   });

@@ -8,6 +8,7 @@ import { env, runtimeEnvValue } from '../config/env';
 import { redis } from '../lib/redis';
 import { prisma } from '../lib/db';
 import { AdminSessionService } from './adminSession.service';
+import { appLogger } from '../middleware/logger';
 
 const CHALLENGE_PREFIX = 'challenge:';
 const REVOKED_PREFIX = 'revoked_jti:';
@@ -231,6 +232,13 @@ export class AuthService {
         throw new AppError(ErrorCode.AUTH_ERROR, 'Token revoked', 401);
       }
 
+      // A refresh must not resurrect a session invalidated by a token-version
+      // bump (role/status change or credential-compromise response).
+      const currentVersion = await this.getTokenVersion(decoded.walletAddress);
+      if ((decoded.tv ?? 0) < currentVersion) {
+        throw new AppError(ErrorCode.AUTH_ERROR, 'Token revoked', 401);
+      }
+
       // Keep the deny-list entry through the refresh grace window as well. An
       // already-expired token otherwise has no remaining normal TTL and could
       // be replayed repeatedly until its grace period ends.
@@ -293,6 +301,30 @@ export class AuthService {
     } catch (error: unknown) {
       throw new AppError(ErrorCode.INFRA_ERROR, 'Token version bump failed', 503);
     }
+  }
+
+  /**
+   * Revoke every active session for a participant or admin wallet after a
+   * credential compromise. Bumps the wallet token generation so all earlier
+   * JWTs (access and refresh) fail validation immediately, then best-effort
+   * clears device-bound admin session registry entries.
+   */
+  static async revokeAllSessions(walletAddress: string): Promise<number> {
+    const wallet = walletAddress.trim().toLowerCase();
+    if (!StrKey.isValidEd25519PublicKey(wallet.toUpperCase())) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, 'Invalid Stellar public key', 400);
+    }
+
+    const tokenVersion = await this.bumpTokenVersion(wallet);
+    try {
+      const sessions = await AdminSessionService.listForWallet(wallet);
+      await Promise.all(sessions.map((session) => AdminSessionService.revoke(session.jti)));
+    } catch (error: unknown) {
+      // The token-version bump already invalidates every JWT, so registry
+      // cleanup failure must not reopen a compromised session.
+      appLogger.warn({ error }, 'Admin session registry cleanup failed during revoke-all');
+    }
+    return tokenVersion;
   }
 
   private static async issueToken(walletAddress: string): Promise<string> {

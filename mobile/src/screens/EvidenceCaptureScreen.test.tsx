@@ -1,10 +1,12 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import EvidenceCaptureScreen from './EvidenceCaptureScreen';
 import apiClient from '../api/client';
 import { useAuthStore } from '../stores/authStore';
+import { useLargeTextLayout } from '../hooks/useLargeTextLayout';
+import { getFreeDiskStorageAsync } from 'expo-file-system';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 12, bottom: 0, left: 0, right: 0 }),
@@ -21,14 +23,26 @@ jest.mock('../api/client', () => ({
   },
 }));
 
+jest.mock('expo-file-system', () => ({
+  getFreeDiskStorageAsync: jest.fn(),
+}));
+
+jest.mock('../hooks/useLargeTextLayout', () => ({
+  useLargeTextLayout: jest.fn(),
+}));
+
 interface TestFormData {
   get(name: string): unknown;
 }
 
 type ScreenProps = StackScreenProps<RootStackParamList, 'EvidenceCapture'>;
 
+const MB = 1024 * 1024;
+
 describe('EvidenceCaptureScreen (#279)', () => {
   const mockPost = apiClient.post as jest.MockedFunction<typeof apiClient.post>;
+  const mockFreeDisk = getFreeDiskStorageAsync as jest.Mock;
+  const mockLargeText = useLargeTextLayout as jest.Mock;
   const mockTradeId = 'trade-9876543210abcdef-test';
 
   const createProps = (tradeId = mockTradeId): ScreenProps =>
@@ -47,6 +61,8 @@ describe('EvidenceCaptureScreen (#279)', () => {
     (useAuthStore as unknown as jest.Mock).mockReturnValue({
       token: 'jwt-auth-token-xyz',
     });
+    mockFreeDisk.mockResolvedValue(500 * MB);
+    mockLargeText.mockReturnValue({ fontScale: 1, isLargeText: false });
   });
 
   describe('Primary render states', () => {
@@ -153,7 +169,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
       expect(getByText('Tap to record')).toBeTruthy();
     });
 
-    it('resets captured media when switching media types', () => {
+    it('resets captured media when switching media types', async () => {
       const alertSpy = jest.spyOn(Alert, 'alert');
       const props = createProps();
       const { getByRole, queryByText } = render(
@@ -161,7 +177,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
       );
 
       // Simulate capturing video
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -184,13 +200,66 @@ describe('EvidenceCaptureScreen (#279)', () => {
     });
   });
 
-  describe('Capture simulation and retake', () => {
-    it('prompts user with camera simulation alert when capture area is pressed', () => {
+  describe('Storage checks before capture', () => {
+    it('warns and blocks video capture when free storage is below 100 MB', async () => {
+      mockFreeDisk.mockResolvedValueOnce(5 * MB);
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByRole, queryByText } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
+      });
+
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Not enough storage',
+        'Video evidence needs at least 100 MB of free space. This device has 5 MB free. Free up space and try again.',
+        [{ text: 'OK', style: 'default' }]
+      );
+      expect(alertSpy).not.toHaveBeenCalledWith(
+        'Record Video',
+        expect.anything(),
+        expect.anything()
+      );
+      expect(queryByText('Ready to upload')).toBeNull();
+
+      alertSpy.mockRestore();
+    });
+
+    it('uses the lower 20 MB threshold for photo evidence', async () => {
+      mockFreeDisk.mockResolvedValueOnce(15 * MB);
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByRole, queryByText } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      act(() => {
+        fireEvent.press(getByRole('radio', { name: 'Photo evidence type' }));
+      });
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to capture a photo' }));
+      });
+
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Not enough storage',
+        'Photo evidence needs at least 20 MB of free space. This device has 15 MB free. Free up space and try again.',
+        [{ text: 'OK', style: 'default' }]
+      );
+      expect(queryByText('Ready to upload')).toBeNull();
+
+      alertSpy.mockRestore();
+    });
+
+    it('allows capture at the exact 100 MB boundary', async () => {
+      mockFreeDisk.mockResolvedValueOnce(100 * MB);
       const alertSpy = jest.spyOn(Alert, 'alert');
       const props = createProps();
       const { getByRole } = render(<EvidenceCaptureScreen {...props} />);
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
 
@@ -203,7 +272,86 @@ describe('EvidenceCaptureScreen (#279)', () => {
       alertSpy.mockRestore();
     });
 
-    it('prompts with Photo title when in photo mode', () => {
+    it('warns on probe failure and only opens capture after confirmation', async () => {
+      mockFreeDisk.mockRejectedValueOnce(new Error('disk unavailable'));
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByRole } = render(<EvidenceCaptureScreen {...props} />);
+
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
+      });
+
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Storage check failed',
+        expect.stringContaining('could not check this device'),
+        expect.any(Array)
+      );
+
+      const buttons = alertSpy.mock.calls[0][2] ?? [];
+      const cancel = buttons.find((b) => b.text === 'Cancel');
+      const proceed = buttons.find((b) => b.text === 'Continue anyway');
+      expect(cancel?.style).toBe('cancel');
+      expect(proceed).toBeDefined();
+
+      act(() => {
+        proceed?.onPress?.();
+      });
+
+      expect(alertSpy).toHaveBeenLastCalledWith(
+        'Record Video',
+        'In a production build this opens the device camera. For now, a placeholder file is used.',
+        expect.any(Array)
+      );
+
+      alertSpy.mockRestore();
+    });
+
+    it('does not start capture when the user cancels after a probe failure', async () => {
+      mockFreeDisk.mockRejectedValueOnce(new Error('disk unavailable'));
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByRole, queryByText } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
+      });
+
+      const buttons = alertSpy.mock.calls[0][2] ?? [];
+      const cancel = buttons.find((b) => b.text === 'Cancel');
+      act(() => {
+        cancel?.onPress?.();
+      });
+
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(queryByText('Ready to upload')).toBeNull();
+
+      alertSpy.mockRestore();
+    });
+  });
+
+  describe('Capture simulation and retake', () => {
+    it('prompts user with camera simulation alert when capture area is pressed', async () => {
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByRole } = render(<EvidenceCaptureScreen {...props} />);
+
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
+      });
+
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Record Video',
+        'In a production build this opens the device camera. For now, a placeholder file is used.',
+        expect.any(Array)
+      );
+
+      alertSpy.mockRestore();
+    });
+
+    it('prompts with Photo title when in photo mode', async () => {
       const alertSpy = jest.spyOn(Alert, 'alert');
       const props = createProps();
       const { getByRole } = render(<EvidenceCaptureScreen {...props} />);
@@ -211,7 +359,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
       act(() => {
         fireEvent.press(getByRole('radio', { name: 'Photo evidence type' }));
       });
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to capture a photo' }));
       });
 
@@ -224,14 +372,14 @@ describe('EvidenceCaptureScreen (#279)', () => {
       alertSpy.mockRestore();
     });
 
-    it('captures media when Simulate Capture is chosen in alert', () => {
+    it('captures media when Simulate Capture is chosen in alert', async () => {
       const alertSpy = jest.spyOn(Alert, 'alert');
       const props = createProps();
       const { getByRole, getByText, queryByText } = render(
         <EvidenceCaptureScreen {...props} />
       );
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
 
@@ -253,14 +401,14 @@ describe('EvidenceCaptureScreen (#279)', () => {
       alertSpy.mockRestore();
     });
 
-    it('cancelling alert leaves screen in idle state without capturing', () => {
+    it('cancelling alert leaves screen in idle state without capturing', async () => {
       const alertSpy = jest.spyOn(Alert, 'alert');
       const props = createProps();
       const { getByRole, queryByText } = render(
         <EvidenceCaptureScreen {...props} />
       );
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
 
@@ -279,14 +427,14 @@ describe('EvidenceCaptureScreen (#279)', () => {
       alertSpy.mockRestore();
     });
 
-    it('discards captured media and resets UI when Retake is pressed', () => {
+    it('discards captured media and resets UI when Retake is pressed', async () => {
       const alertSpy = jest.spyOn(Alert, 'alert');
       const props = createProps();
       const { getByRole, getByText, queryByText } = render(
         <EvidenceCaptureScreen {...props} />
       );
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -327,7 +475,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
         <EvidenceCaptureScreen {...props} />
       );
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -370,7 +518,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
       );
 
       // 1. Capture simulated video
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -431,7 +579,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
       });
 
       // Capture simulated photo
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to capture a photo' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -471,7 +619,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
         <EvidenceCaptureScreen {...props} />
       );
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -507,7 +655,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
       );
 
       // Capture simulated video
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -556,7 +704,7 @@ describe('EvidenceCaptureScreen (#279)', () => {
         <EvidenceCaptureScreen {...props} />
       );
 
-      act(() => {
+      await act(async () => {
         fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
       });
       const simulateBtn = alertSpy.mock.calls[0][2]?.find(
@@ -571,6 +719,66 @@ describe('EvidenceCaptureScreen (#279)', () => {
       });
 
       expect(await findByText('Upload failed: Upload failed')).toBeTruthy();
+
+      alertSpy.mockRestore();
+    });
+  });
+
+  describe('Enlarged text support', () => {
+    it('stacks the header and media selector at large font scales', () => {
+      mockLargeText.mockReturnValue({ fontScale: 2, isLargeText: true });
+      const props = createProps();
+      const { getByTestId, getByRole, getByText } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      const headerStyle = StyleSheet.flatten(
+        getByTestId('evidence-header').props.style
+      );
+      expect(headerStyle.flexDirection).toBe('column');
+
+      const typeRowStyle = StyleSheet.flatten(
+        getByTestId('evidence-type-row').props.style
+      );
+      expect(typeRowStyle.flexDirection).toBe('column');
+
+      expect(getByRole('radio', { name: 'Video evidence type' })).toBeTruthy();
+      expect(getByRole('radio', { name: 'Photo evidence type' })).toBeTruthy();
+      expect(getByText('Upload Evidence')).toBeTruthy();
+      expect(getByText('Record Delivery Video')).toBeTruthy();
+    });
+
+    it('keeps guidance and captured text uncapped and scrollable', async () => {
+      mockLargeText.mockReturnValue({ fontScale: 2, isLargeText: true });
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByTestId, getByText, getByRole } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      expect(getByTestId('evidence-scroll')).toBeTruthy();
+      const hint = getByText(
+        'Record a video showing the goods and their condition. The driver should be present.'
+      );
+      expect(hint.props.numberOfLines).toBeUndefined();
+      expect(hint.props.allowFontScaling).not.toBe(false);
+
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
+      });
+      const simulateBtn = alertSpy.mock.calls[0][2]?.find(
+        (b) => b.text === 'Simulate Capture'
+      );
+      act(() => {
+        simulateBtn?.onPress?.();
+      });
+
+      const capturedName = getByText(
+        new RegExp(`evidence-${mockTradeId}-.*\\.mp4`)
+      );
+      expect(capturedName.props.numberOfLines).toBeUndefined();
+      expect(capturedName.props.allowFontScaling).not.toBe(false);
+      expect(getByText('Ready to upload')).toBeTruthy();
 
       alertSpy.mockRestore();
     });

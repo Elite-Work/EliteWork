@@ -61,3 +61,51 @@ jobs:
           echo "### 🚨 Synthetic Probe Failure" >> $GITHUB_STEP_SUMMARY
           echo "The hourly staging synthetic probe (auth -> create -> deposit -> release) failed." >> $GITHUB_STEP_SUMMARY
           echo "Check the uploaded results artifact for which step broke, and see docs/synthetic-probes-policy.md#failure-triage for the runbook." >> $GITHUB_STEP_SUMMARY
+
+  evidence-mediator-probe:
+    name: Run Evidence Retrieval & Mediator Review Probe
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Run evidence retrieval and mediator review probe
+        id: evidence_probe
+        env:
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+          SYNTHETIC_PROBE_MEDIATOR_SECRET: ${{ secrets.SYNTHETIC_PROBE_MEDIATOR_SECRET }}
+          SYNTHETIC_PROBE_DISPUTED_TRADE_ID: ${{ secrets.SYNTHETIC_PROBE_DISPUTED_TRADE_ID }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: npx tsx scripts/evidence-mediator-synthetic-probe.ts
+
+      - name: Upload evidence probe results log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-mediator-probe-results-${{ github.run_id }}
+          path: backend/evidence-mediator-probe-results.jsonl
+          retention-days: 30
+
+      - name: Notify on evidence probe failure
+        if: failure()
+        run: |
+          echo "::error title=Evidence Mediator Probe Failure::The staging evidence retrieval and mediator review probe failed. See docs/synthetic-probes-policy.md#evidence-retrieval-and-mediator-review-probe."
+          echo "### 🚨 Evidence & Mediator Review Probe Failure" >> $GITHUB_STEP_SUMMARY
+          echo "The hourly staging evidence retrieval & mediator review probe failed." >> $GITHUB_STEP_SUMMARY
+          echo "Check the uploaded results artifact and follow docs/synthetic-probes-policy.md#evidence-retrieval-and-mediator-review-probe." >> $GITHUB_STEP_SUMMARY

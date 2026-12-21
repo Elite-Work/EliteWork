@@ -6,6 +6,7 @@ import { createCooperativeRouter } from "../routes/cooperative.routes";
 import { TradeService } from "../services/trade.service";
 import { AuthService } from "../services/auth.service";
 import { errorHandler } from "../middleware/errorHandler";
+import { PrismaClient } from "@prisma/client";
 
 jest.mock("../services/trade.service");
 jest.mock("../services/auth.service", () => ({
@@ -24,9 +25,24 @@ const memberAddress = StellarSdk.Keypair.random().publicKey();
 const outsiderAddress = StellarSdk.Keypair.random().publicKey();
 const globalAdminAddress = StellarSdk.Keypair.random().publicKey();
 
+const routePrisma = {
+  cooperative: {
+    create: jest.fn(),
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+  },
+  cooperativeMember: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+  },
+} as unknown as PrismaClient & {
+  cooperative: { create: jest.Mock; findUnique: jest.Mock; findMany: jest.Mock };
+  cooperativeMember: { findUnique: jest.Mock; findMany: jest.Mock };
+};
+
 const app = express();
 app.use(express.json());
-app.use("/cooperatives", createCooperativeRouter());
+app.use("/cooperatives", createCooperativeRouter(routePrisma));
 app.use(errorHandler);
 
 function signToken(walletAddress: string, jti: string): string {
@@ -65,6 +81,15 @@ describe("GET /cooperatives/:id/trades (issue #44)", () => {
 
   beforeEach(() => {
     jest.spyOn(AuthService, "isTokenRevoked").mockResolvedValue(false);
+    routePrisma.cooperativeMember.findUnique.mockResolvedValue(null);
+    routePrisma.cooperativeMember.findMany.mockResolvedValue([]);
+    routePrisma.cooperative.create.mockImplementation(async ({ data }: any) => ({
+      ...data,
+      description: data.description,
+      estimatedMembers: data.estimatedMembers,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
     (TradeService.prototype.listCooperativeTrades as jest.Mock).mockResolvedValue({
       items: [{ tradeId: "t-1" }],
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
@@ -112,3 +137,44 @@ describe("GET /cooperatives/:id/trades (issue #44)", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("POST /cooperatives/pilot-register (issue #494)", () => {
+  it("registers a pilot cooperative and returns 201 with trial period flag", async () => {
+    const payload = {
+      name: "Plateau Grain Growers",
+      adminWallet: adminAddress,
+      contactEmail: "contact@plateaugrain.coop",
+      region: "Jos",
+      description: "Cooperative for northern farmers",
+      estimatedMembers: 50,
+    };
+
+    const res = await request(app)
+      .post("/cooperatives/pilot-register")
+      .send({ ...payload, id: "client-selected-cooperative-id" });
+
+    expect(res.status).toBe(201);
+    expect(res.body.name).toBe(payload.name);
+    expect(res.body.adminWallet).toBe(adminAddress.toLowerCase());
+    expect(res.body.contactEmail).toBe(payload.contactEmail.toLowerCase());
+    expect(res.body.trialPeriod).toBe(true);
+    expect(res.body.isTrialPeriod).toBe(true);
+    expect(res.body.status).toBe("ACTIVE");
+    expect(res.body.id).toBeDefined();
+    expect(res.body.id).not.toBe("client-selected-cooperative-id");
+  });
+
+  it("validates required fields with 400", async () => {
+    const res = await request(app)
+      .post("/cooperatives/pilot-register")
+      .send({
+        name: "",
+        adminWallet: "invalid",
+        contactEmail: "not-an-email",
+        region: "",
+      });
+
+    expect(res.status).toBe(400);
+  });
+});
+

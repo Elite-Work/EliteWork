@@ -9,6 +9,7 @@ import { searchApi } from "./api/search";
 import { streamsApi } from "./api/streams";
 import { tradesApi } from "./api/trades";
 import { walletApi } from "./api/wallet";
+import { cooperativesApi } from "./api/cooperatives";
 
 export type {
   AdminAuditEntry,
@@ -41,6 +42,14 @@ export type {
 } from "./api/types";
 
 export type {
+  CooperativeInvitation,
+  CooperativeManagement,
+  CooperativeMember,
+  CooperativeSummary,
+  MyCooperativeInvitation,
+} from "./api/cooperatives";
+
+export type {
   ClawbackPreviewRequest,
   ClawbackPreviewResponse,
   ResumeStreamRequest,
@@ -61,6 +70,7 @@ export const api = {
   streams: streamsApi,
   trades: tradesApi,
   wallet: walletApi,
+  cooperatives: cooperativesApi,
 };
 
 export const apiConfig = {

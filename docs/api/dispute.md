@@ -14,6 +14,10 @@ All endpoints are available at the legacy root paths and under the versioned
 
 Responses generally follow the [error envelope](./errors.md) on failure.
 
+These endpoints track status off-chain and never move funds. For the full review
+and settlement procedure, see the
+[mediator dispute review runbook](../runbooks/mediator-dispute-review.md).
+
 ## Mediator Endpoints
 
 ### List disputes (mediator only)
@@ -77,6 +81,12 @@ permitted (`OPEN` → `UNDER_REVIEW` → `RESOLVED`/`CLOSED`). Idempotent:
 re-requesting the same transition returns the current state without error.
 
 **Authentication:** Bearer token required; caller must be a mediator.
+
+**Optional headers**
+
+| Header | Description |
+|---|---|
+| `Idempotency-Key` | Optional client-supplied key (ADR-004). Duplicate requests with the same key and body within 24 hours return `200` with the cached response (`X-Idempotency-Cache: HIT`). Reusing the same key with a different body returns `409`. See [overview.md](./overview.md#idempotency). |
 
 **Path parameter**
 

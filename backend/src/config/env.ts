@@ -63,6 +63,8 @@ export const envSchema = z.object({
   REDIS_URL: z.string().default('redis://localhost:6379'),
   CORS_ORIGINS: z.string().default(''),
   DATABASE_URL: z.string().min(1),
+  // Fraction of the Prisma pool in use at which /health reports saturation.
+  DB_POOL_SATURATION_THRESHOLD: z.coerce.number().positive().max(1).default(0.9),
   SUPABASE_URL: z.string().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
   API_PUBLIC_URL: z.string().url().optional(),
@@ -95,8 +97,13 @@ export const envSchema = z.object({
   IPFS_GATEWAY_URL: z.string().default('https://gateway.pinata.cloud/ipfs'),
   IPFS_GATEWAY_URLS: z.string().optional(),
   IPFS_GATEWAY_ALLOWLIST: z.string().default(''),
-  IPFS_UPLOAD_TIMEOUT_MS: z.coerce.number().default(10000),
-  IPFS_STREAM_TIMEOUT_MS: z.coerce.number().default(5000),
+  // Evidence-storage timeout policy. Every limit is positive and capped: a 0
+  // would mean "no timeout" to axios, so it must fail validation instead.
+  IPFS_UPLOAD_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(10000),
+  IPFS_UPLOAD_TOTAL_TIMEOUT_MS: z.coerce.number().int().positive().max(300_000).default(30000),
+  IPFS_STREAM_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(5000),
+  IPFS_STREAM_TOTAL_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(15000),
+  IPFS_STREAM_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(30000),
   IPFS_PINATA_CIRCUIT_FAILURE_THRESHOLD: z.coerce.number().default(3),
   IPFS_PINATA_CIRCUIT_COOLDOWN_MS: z.coerce.number().default(30000),
   IPFS_GATEWAY_CIRCUIT_FAILURE_THRESHOLD: z.coerce.number().default(3),
@@ -108,7 +115,8 @@ export const envSchema = z.object({
 
   // Evidence / manifest retention
   EVIDENCE_MAX_BYTES: z.coerce.number().default(52428800),
-  EVIDENCE_METADATA_RETENTION_DAYS: z.coerce.number().default(90),
+  // Must be positive: 0 or a negative value would expire evidence on upload.
+  EVIDENCE_METADATA_RETENTION_DAYS: z.coerce.number().positive().max(36500).default(90),
   EVIDENCE_SCAN_REQUIRED: z
     .string()
     .default('false')
@@ -173,6 +181,10 @@ export const envSchema = z.object({
   RATE_LIMIT_USER_MAX: z.coerce.number().int().positive().default(30),
   RATE_LIMIT_DISPUTE_WINDOW_MS: z.coerce.number().int().positive().default(60 * 60 * 1000),
   RATE_LIMIT_DISPUTE_MAX: z.coerce.number().int().positive().default(5),
+  RATE_LIMIT_EVIDENCE_UPLOAD_WINDOW_MS: z.coerce.number().int().positive().default(60 * 60 * 1000),
+  RATE_LIMIT_EVIDENCE_UPLOAD_MAX: z.coerce.number().int().positive().default(20),
+  RATE_LIMIT_PILOT_REGISTER_WINDOW_MS: z.coerce.number().int().positive().default(60 * 60 * 1000),
+  RATE_LIMIT_PILOT_REGISTER_MAX: z.coerce.number().int().positive().default(5),
   // Admin operation quotas (high-volume/expensive operations e.g. treasury clawback, batch updates)
   ADMIN_QUOTA_CLAWBACK_WINDOW_MS: z.coerce.number().int().positive().default(60 * 60 * 1000),
   ADMIN_QUOTA_CLAWBACK_MAX: z.coerce.number().int().positive().default(10),

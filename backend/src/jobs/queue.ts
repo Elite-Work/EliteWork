@@ -76,6 +76,12 @@ export interface NotificationJobData {
   title: string;
   message: string;
   metadata?: Record<string, unknown>;
+  /**
+   * Stable identity of the event being notified, e.g. `trade-expired:<tradeId>`.
+   * Two jobs with the same key, recipient and type are delivered once. Omit it
+   * to de-duplicate re-runs of the same job only.
+   */
+  deliveryKey?: string;
 }
 
 export interface ExportJobData {

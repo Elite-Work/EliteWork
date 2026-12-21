@@ -1,10 +1,13 @@
 import { Router, Request, Response, NextFunction } from "express";
 import multer from "multer";
+import { pipeline } from "node:stream";
 import { authMiddleware } from "../middleware/auth.middleware";
 import { AuthRequest } from "../services/auth.service";
 import {
     EvidenceService,
     EvidenceAccessDeniedError,
+    EvidenceNotFoundError,
+    EvidenceRetentionExpiredError,
     EvidenceTradeNotFoundError,
     EvidenceScanError,
 } from "../services/evidence.service";
@@ -18,9 +21,7 @@ import {
 import { tradeIdParamSchema } from "../schemas/trade.schemas";
 import { env } from "../config/env";
 import { createWalletRateLimiter } from "../lib/rateLimit";
-import { RATE_LIMIT_CONFIG } from "../config/rateLimit";
-
-const evidenceUploadLimiter = createWalletRateLimiter(RATE_LIMIT_CONFIG.evidenceUpload);
+import { RATE_LIMIT_CONFIG, RateLimitPreset } from "../config/rateLimit";
 
 const ALLOWED_MIME_TYPES = ["video/mp4", "video/webm"];
 const MAX_FILE_SIZE = env.EVIDENCE_MAX_BYTES;
@@ -51,8 +52,16 @@ function handleVideoMulter(req: Request, res: Response, next: NextFunction) {
     });
 }
 
-export function createEvidenceRouter(evidenceService = new EvidenceService()) {
+export function createEvidenceRouter(
+    evidenceService = new EvidenceService(),
+    uploadRateLimit: RateLimitPreset = RATE_LIMIT_CONFIG.evidenceUpload,
+) {
     const router = Router({ mergeParams: true });
+
+    // Per-wallet burst limit on multipart uploads (keyed by req.user.walletAddress,
+    // so it must run after authMiddleware). Created per router so each mounted
+    // instance — and each test — gets its own counter store.
+    const evidenceUploadLimiter = createWalletRateLimiter(uploadRateLimit);
 
     // GET /trades/:id/evidence — list all evidence for a trade
     router.get(
@@ -102,6 +111,26 @@ export function createEvidenceRouter(evidenceService = new EvidenceService()) {
             const range = req.headers["range"] as string | undefined;
 
             try {
+                await evidenceService.authorizeEvidenceAccess(cid, callerAddress);
+            } catch (err) {
+                if (err instanceof EvidenceNotFoundError || err instanceof EvidenceAccessDeniedError) {
+                    appLogger.warn({ cid, reason: err.name }, "[EvidenceRoute] Stream access denied");
+                    res.status(err.status).json({ error: err.message });
+                    return;
+                }
+                if (err instanceof EvidenceRetentionExpiredError) {
+                    const details = {
+                        retentionDays: err.retentionDays,
+                        expiredAt: err.expiredAt.toISOString(),
+                    };
+                    appLogger.warn({ cid, ...details }, "[EvidenceRoute] Evidence past retention period");
+                    res.status(err.status).json({ error: err.message, details });
+                    return;
+                }
+                throw err;
+            }
+
+            try {
                 const upstream = await evidenceService.streamFromIPFS(cid, range);
 
                 // Always advertise range support so clients know they can seek
@@ -116,7 +145,13 @@ export function createEvidenceRouter(evidenceService = new EvidenceService()) {
 
                 const status = range ? 206 : upstream.status;
                 res.status(status);
-                upstream.data.pipe(res);
+                // pipeline (not pipe) so a mid-stream upstream timeout closes the
+                // response, and a client disconnect releases the gateway socket.
+                pipeline(upstream.data, res, (err) => {
+                    if (err && (err as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") {
+                        appLogger.error({ err, cid }, "[EvidenceRoute] Stream aborted");
+                    }
+                });
             } catch (err) {
                 appLogger.error({ err }, "[EvidenceRoute] Stream error");
                 res.status(502).json({ error: "Failed to stream from IPFS gateway" });

@@ -71,6 +71,7 @@ let sorobanRpcHealthGauge: Counter | undefined;
 let sorobanRpcHealthLatency: Histogram | undefined;
 let webhookVerificationCounter: Counter | undefined;
 let payoutIntentCounter: Counter | undefined;
+let settlementRejectionCounter: Counter | undefined;
 let customRecorder: StellarMetricsRecorder | null = null;
 
 function getMeter() {
@@ -185,6 +186,20 @@ export function recordPayoutIntentOutcome(
   outcome: PayoutIntentOutcome,
 ): void {
   getPayoutIntentCounter().add(1, { kind, outcome });
+}
+
+function getSettlementRejectionCounter(): Counter {
+  if (!settlementRejectionCounter) {
+    settlementRejectionCounter = getMeter().createCounter("settlement_rejections_total", {
+      description: "Rejected settlement attempts, labelled by payout kind and reason code",
+    });
+  }
+  return settlementRejectionCounter;
+}
+
+/** Records one rejected settlement attempt. */
+export function recordSettlementRejection(kind: string, reasonCode: string): void {
+  getSettlementRejectionCounter().add(1, { kind, reason_code: reasonCode });
 }
 
 export function recordTransactionSubmission(

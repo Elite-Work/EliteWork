@@ -321,6 +321,16 @@ export default function AdminAuditHistoryPage() {
                 {entry.note && (
                   <div className="text-sm text-text-secondary mb-1">Note: {entry.note}</div>
                 )}
+                <span
+                  data-testid="audit-outcome"
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                    entry.outcome === "SUCCESS"
+                      ? "bg-status-success/10 text-status-success"
+                      : "bg-status-danger/10 text-status-danger"
+                  }`}
+                >
+                  {entry.outcome === "SUCCESS" ? "Successful" : "Failed"}
+                </span>
               </div>
               <div className="text-sm text-text-secondary whitespace-nowrap">
                 {formatTimestamp(entry.createdAt)}

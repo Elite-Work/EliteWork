@@ -3,6 +3,11 @@ import { Prisma, PrismaClient, PayoutIntent, PayoutIntentStatus, PayoutKind } fr
 import { prisma as defaultPrisma } from "../lib/db";
 import { appLogger } from "../middleware/logger";
 import { recordPayoutIntentOutcome } from "../lib/metrics";
+import {
+  SettlementRejectionCode,
+  SettlementRejectionService,
+  settlementRejectionService as defaultSettlementRejectionService,
+} from "./settlementRejection.service";
 
 /**
  * Idempotent execution of fund-moving contract calls.
@@ -90,7 +95,13 @@ export function derivePayoutIdempotencyKey(input: PayoutIntentInput): string {
 }
 
 export class PayoutIntentService {
-  constructor(private readonly prisma: PrismaClient = defaultPrisma) {}
+  constructor(
+    private readonly prisma: PrismaClient = defaultPrisma,
+    private readonly rejections: Pick<
+      SettlementRejectionService,
+      "record"
+    > = defaultSettlementRejectionService,
+  ) {}
 
   /**
    * Claims the right to execute a payout.
@@ -213,13 +224,28 @@ export class PayoutIntentService {
    *
    * @param idempotencyKey - Key of the intent.
    * @param reason - Recorded on the intent for operators.
+   * @param reasonCode - Machine-readable reason for the rejection log.
    */
-  async fail(idempotencyKey: string, reason: string): Promise<PayoutIntent> {
+  async fail(
+    idempotencyKey: string,
+    reason: string,
+    reasonCode: SettlementRejectionCode = "PAYOUT_FAILED",
+  ): Promise<PayoutIntent> {
     const intent = await this.prisma.payoutIntent.update({
       where: { idempotencyKey },
       data: { status: "FAILED", lastError: reason.slice(0, 2000) },
     });
     recordPayoutIntentOutcome(intent.kind, "failed");
+    await this.rejections.record({
+      tradeId: intent.tradeId,
+      kind: intent.kind,
+      milestoneIndex: intent.milestoneIndex,
+      requestedBy: intent.requestedBy,
+      idempotencyKey,
+      reasonCode,
+      message: reason,
+      details: { txHash: intent.txHash },
+    });
     return intent;
   }
 
@@ -271,7 +297,11 @@ export class PayoutIntentService {
     for (const intent of intents) {
       if (!intent.txHash) {
         // Never reached submission — nothing can have moved on-chain.
-        await this.fail(intent.idempotencyKey, "Reconciled: no transaction was submitted");
+        await this.fail(
+          intent.idempotencyKey,
+          "Reconciled: no transaction was submitted",
+          "TX_NOT_SUBMITTED",
+        );
         failed += 1;
         continue;
       }
@@ -281,7 +311,11 @@ export class PayoutIntentService {
         await this.confirm(intent.idempotencyKey);
         confirmed += 1;
       } else if (outcome === "FAILED") {
-        await this.fail(intent.idempotencyKey, "Reconciled: transaction failed on-chain");
+        await this.fail(
+          intent.idempotencyKey,
+          "Reconciled: transaction failed on-chain",
+          "TX_FAILED_ON_CHAIN",
+        );
         failed += 1;
       } else {
         // Still unknown to the RPC. Leave it unresolved — assuming either

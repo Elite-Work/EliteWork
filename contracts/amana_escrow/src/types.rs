@@ -30,6 +30,29 @@ pub enum TradeStatus {
     Cancelled,
 }
 
+/// Immutable commercial terms captured when a trade is created.
+///
+/// Settlement uses these values instead of the live contract configuration,
+/// so an admin fee change only applies to trades created after the change.
+/// Stored separately from `TradeV0` to preserve the existing trade XDR layout.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TradeTerms {
+    pub token: Address,
+    pub fee_bps: u32,
+    pub treasury: Address,
+}
+
+/// Persistent record of the settlement receipt issued for a terminal outcome.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettlementReceipt {
+    pub receipt_id: u64,
+    pub trade_id: u64,
+    pub status: TradeStatus,
+    pub timestamp: u64,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TradeV0 {
@@ -311,6 +334,14 @@ pub enum DataKey {
     /// existing behavior; an admin can explicitly disable/re-enable via
     /// `set_clawback_enabled()` to stage a rollout or freeze the feature.
     ClawbackEnabled,
+    /// Per-trade emergency freeze flag (Issue #498).
+    FrozenTrade(u64),
+    /// Immutable token and fee terms captured at trade creation.
+    TradeTerms(u64),
+    /// Monotonic counter for settlement receipt identifiers.
+    NextSettlementReceiptId,
+    /// Settlement receipt issued for a trade's terminal outcome.
+    SettlementReceipt(u64),
 }
 
 #[contracttype]

@@ -2,6 +2,21 @@
 
 This crate contains the Soroban escrow contract used by Amana.
 
+## Trade terms and terminal settlement receipts
+
+- `create_trade` snapshots the escrow token, platform `fee_bps`, and treasury in
+  `TradeTerms` (`DataKey::TradeTerms(trade_id)`). `update_fee_bps` applies to new
+  trades only; existing trades settle with their captured fee terms and token.
+- Each terminal outcome (`Completed` or `Cancelled`) allocates a unique
+  `receipt_id`, stores a `SettlementReceipt`, and emits `SettlementReceiptEvent`
+  (`STLRCP`) before the existing lifecycle event. Read it with
+  `get_settlement_receipt` / `get_settlement_receipt_id`.
+- Deadline comparisons are inclusive at the ledger timestamp boundary: at
+  `now == expires_at` a trade is expired, so `claim_expiry_refund` succeeds while
+  `create_trade` and `extend_deadline` reject that timestamp.
+- Terminal trades reject further lifecycle, freeze/unfreeze, and queued-clawback
+  operations.
+
 ## Documentation
 
 - [Public Interface](INTERFACE.md): every public entrypoint, its parameters, required auth, and the trade state transitions it allows — start here if you are integrating without reading the Rust source

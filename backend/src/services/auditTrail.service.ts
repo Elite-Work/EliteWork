@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import crypto from "crypto";
 import { prisma as defaultPrisma } from "../lib/db";
 import { TOKEN_CONFIG } from "../config/token";
-import { getAdminAllowlistLowercase } from "../lib/accessControl";
+import { getAdminAllowlistLowercase, getMediatorAllowlist } from "../lib/accessControl";
 import { getAuditSigningConfig } from "../config/auditSigning";
 import { env } from "../config/env";
 import type { OutboxConsistencyReport } from "../lib/outbox/outboxScanner";
@@ -129,10 +129,9 @@ export class AuditTrailService {
         // Fetch dispute early — needed for both mediator access check and event assembly
         const dispute = await this.prisma.dispute.findUnique({ where: { tradeId } });
 
-        // Check mediator access: any caller who is neither buyer nor seller is allowed
-        // only when a dispute exists (mediator context). A stricter implementation would
-        // query a dedicated mediator registry; this matches the current schema.
-        const isMediator = !isBuyer && !isSeller && dispute !== null;
+        // The history exposes evidence CIDs, so a dispute alone does not open it to
+        // everyone: the caller must also be on the mediator allowlist.
+        const isMediator = dispute !== null && getMediatorAllowlist().has(callerAddress);
 
         if (!isBuyer && !isSeller && !isMediator && !isAdmin) {
             throw new AuditTrailAccessDeniedError();

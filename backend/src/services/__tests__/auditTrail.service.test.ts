@@ -226,6 +226,16 @@ describe("AuditTrailService.getTradeHistory", () => {
     expect(events.some(e => e.eventType === "DISPUTE_INITIATED")).toBe(true);
   });
 
+  it("denies a non-mediator stranger even when a dispute exists", async () => {
+    mockPrisma.trade.findUnique.mockResolvedValue(makeTrade({ status: "DISPUTED" }));
+    mockPrisma.dispute.findUnique.mockResolvedValue(makeDispute());
+
+    await expect(
+      service.getTradeHistory("TRD-TEST-001", "GSTRANGER123456789012345678901234567890123456789012345678901234")
+    ).rejects.toThrow(AuditTrailAccessDeniedError);
+    expect(mockPrisma.tradeEvidence.findMany).not.toHaveBeenCalled();
+  });
+
   it("returns events in chronological order", async () => {
     mockPrisma.trade.findUnique.mockResolvedValue(makeTrade({
       status: "COMPLETED",

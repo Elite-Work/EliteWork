@@ -1,6 +1,7 @@
 import { PrismaClient, TradeStatus } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
+import { evaluateEvidenceRetention, hasActiveDispute } from "../lib/evidenceRetention";
 import { IPFSService } from "./ipfs.service";
 
 export type DisputeEvidenceType = "video" | "manifest";
@@ -33,6 +34,8 @@ type EvidenceListDatabase = Pick<PrismaClient, "trade" | "dispute" | "tradeEvide
 
 type ListOptions = { type?: DisputeEvidenceType; page: number; limit: number };
 
+type ViewContext = { isAdmin: boolean; disputeActive: boolean };
+
 export class TradeEvidenceListService {
   constructor(
     private readonly prisma: EvidenceListDatabase = defaultPrisma,
@@ -52,11 +55,16 @@ export class TradeEvidenceListService {
     const dispute = await this.prisma.dispute.findUnique({ where: { tradeId } });
     if (trade.status !== TradeStatus.DISPUTED && !dispute) throw new TradeNotDisputedError();
 
+    const view: ViewContext = {
+      isAdmin,
+      disputeActive: hasActiveDispute(trade.status, dispute?.status),
+    };
+
     if (options.type === "manifest") {
       return this.listManifest(tradeId, options);
     }
     if (options.type === "video") {
-      return this.listVideos(tradeId, options);
+      return this.listVideos(tradeId, options, view);
     }
 
     // A manifest is a single metadata record while videos can be numerous. For
@@ -66,13 +74,13 @@ export class TradeEvidenceListService {
       this.prisma.deliveryManifest.findUnique({ where: { tradeId } }),
     ]);
     const all = [
-      ...videos.map((video) => this.videoItem(video)),
+      ...videos.map((video) => this.videoItem(video, view)),
       ...(manifest ? [this.manifestItem(manifest)] : []),
     ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
     return this.paginate(all, options);
   }
 
-  private async listVideos(tradeId: string, options: ListOptions) {
+  private async listVideos(tradeId: string, options: ListOptions, view: ViewContext) {
     const [records, total] = await Promise.all([
       this.prisma.tradeEvidence.findMany({
         where: { tradeId },
@@ -82,7 +90,7 @@ export class TradeEvidenceListService {
       }),
       this.prisma.tradeEvidence.count({ where: { tradeId } }),
     ]);
-    return this.paginationResponse(records.map((record) => this.videoItem(record)), total, options);
+    return this.paginationResponse(records.map((record) => this.videoItem(record, view)), total, options);
   }
 
   private async listManifest(tradeId: string, options: ListOptions) {
@@ -91,7 +99,25 @@ export class TradeEvidenceListService {
     return this.paginate(items, options);
   }
 
-  private videoItem(record: { id: number; cid: string; filename: string; mimeType: string; uploadedBy: string; createdAt: Date }) {
+  private videoItem(
+    record: { id: number; cid: string; filename: string; mimeType: string; uploadedBy: string; createdAt: Date },
+    view: ViewContext,
+  ) {
+    if (evaluateEvidenceRetention(record.createdAt, view.disputeActive).expired) {
+      return {
+        id: `video:${record.id}`,
+        type: "video" as const,
+        cid: "redacted",
+        filename: "redacted",
+        mimeType: record.mimeType,
+        uploadedBy: view.isAdmin ? record.uploadedBy : "redacted",
+        downloadUrl: null,
+        expiresAt: null,
+        createdAt: record.createdAt,
+        retentionExpired: true,
+      };
+    }
+
     const signed = this.ipfs.getSignedFileUrl(record.cid);
     return {
       id: `video:${record.id}`,
@@ -103,6 +129,7 @@ export class TradeEvidenceListService {
       downloadUrl: signed.url,
       expiresAt: signed.expiresAt,
       createdAt: record.createdAt,
+      retentionExpired: false,
     };
   }
 

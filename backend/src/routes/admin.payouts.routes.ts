@@ -9,12 +9,31 @@ import {
   PayoutIntentService,
   payoutIntentService as defaultPayoutIntentService,
 } from "../services/payoutIntent.service";
+import {
+  SETTLEMENT_REJECTION_REASONS,
+  SettlementRejectionCode,
+  SettlementRejectionService,
+  settlementRejectionService as defaultSettlementRejectionService,
+} from "../services/settlementRejection.service";
 import { StellarService } from "../services/stellar.service";
 
 const reconcileBodySchema = z.object({
   /** Skip intents touched more recently than this, so in-flight work is left alone. */
   olderThanMs: z.number().int().min(0).max(86_400_000).default(60_000),
   limit: z.number().int().min(1).max(500).default(100),
+});
+
+const rejectionsQuerySchema = z.object({
+  tradeId: z.string().trim().min(1).max(255).optional(),
+  reasonCode: z
+    .enum(
+      Object.keys(SETTLEMENT_REJECTION_REASONS) as [
+        SettlementRejectionCode,
+        ...SettlementRejectionCode[],
+      ],
+    )
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 /**
@@ -51,6 +70,7 @@ export function createAdminPayoutsRouter(
   payoutIntents: Pick<PayoutIntentService, "reconcile" | "findUnresolved" | "findByKey"> =
     defaultPayoutIntentService,
   stellar: Pick<StellarService, "getTransactionStatus"> = new StellarService(),
+  rejections: Pick<SettlementRejectionService, "list"> = defaultSettlementRejectionService,
 ): Router {
   const router = Router();
 
@@ -95,6 +115,24 @@ export function createAdminPayoutsRouter(
       res.status(500).json({ error: "Internal server error" });
     }
   });
+
+  /**
+   * GET /api/admin/payouts/rejections
+   * List rejected settlement attempts, newest first.
+   */
+  router.get(
+    "/api/admin/payouts/rejections",
+    validateRequest({ query: rejectionsQuerySchema }),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const filter = rejectionsQuerySchema.parse(req.query);
+        res.json({ rejections: await rejections.list(filter) });
+      } catch (err) {
+        appLogger.error({ err }, "Failed to list settlement rejections");
+        res.status(500).json({ error: "Internal server error" });
+      }
+    },
+  );
 
   return router;
 }

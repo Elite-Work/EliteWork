@@ -101,6 +101,8 @@ otherwise. Defaults (all configurable via environment variables):
 | `authRefresh` | Token refresh flows | 15 minutes | 30 |
 | `user` | User profile endpoints | 1 minute | 30 |
 | `dispute` | `POST /trades/:id/dispute` | 1 hour | 5 |
+| `evidenceUpload` | `POST /evidence/video` (per wallet) | 1 hour | 20 |
+| `pilotRegister` | `POST /cooperatives/pilot-register` (per client IP, shared by every path alias) | 1 hour | 5 |
 
 A request over the limit gets `429 Too Many Requests`:
 

@@ -405,3 +405,26 @@ pub struct SettlementReceiptEvent {
     pub timestamp: u64,
     pub schema_version: u32,
 }
+
+/// Emitted after an eligible closed trade's operational storage is removed
+/// (#808). Settlement receipts and dispute resolution records are preserved.
+#[contractevent(topics = ["TRDCLN"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TradeCleanedEvent {
+    pub trade_id: u64,
+    pub admin: Address,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
+/// Emitted when a legacy trade's missing optional metadata is backfilled
+/// through `migrate_legacy_trade` (#809).
+#[contractevent(topics = ["TRDMIG"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyTradeMigratedEvent {
+    pub trade_id: u64,
+    pub admin: Address,
+    pub metadata_version: u32,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}

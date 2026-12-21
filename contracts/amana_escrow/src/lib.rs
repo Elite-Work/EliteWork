@@ -47,7 +47,14 @@ pub const MAX_HASH_LEN: u32 = 256;
 /// Current on-chain persistent storage schema version. Bump this whenever the
 /// persistent layout changes so a future upgrade can branch on
 /// `get_schema_version()` and run the matching migration. See SECURITY.md.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
+/// Current per-trade optional metadata version (#809).
+///
+/// Legacy trades created before optional metadata keys existed have no
+/// `DataKey::TradeMetadataVersion(trade_id)` entry and report version `0`.
+/// New trades and trades migrated with `migrate_legacy_trade` report this value.
+pub const CURRENT_TRADE_METADATA_VERSION: u32 = 1;
 
 /// Event schema version, distinct from the storage schema version.
 ///
@@ -135,6 +142,19 @@ fn checked_loss_amount(total: i128, loss_bps: i128, seller_loss_bps: u32) -> i12
         .checked_mul(seller_loss_bps as i128)
         .expect("loss sharing calculation overflow")
         / (BPS_DIVISOR * BPS_DIVISOR)
+}
+
+/// Execute a token transfer and reject any unsuccessful result.
+///
+/// Standard SEP-41 token transfers return unit or panic, but a non-standard
+/// token may return an error or an unexpected value. `try_transfer` converts
+/// both contract failures and result-conversion mismatches into a `Result`, so
+/// settlement never updates trade state on the strength of a failed transfer.
+fn transfer_checked(client: &token::Client, from: &Address, to: &Address, amount: &i128) {
+    match client.try_transfer(from, to, amount) {
+        Ok(Ok(())) => {}
+        _ => panic!("Token transfer failed"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -549,7 +569,7 @@ impl EscrowContract {
         env.storage()
             .instance()
             .get(&DataKey::SchemaVersion)
-            .unwrap_or(CURRENT_SCHEMA_VERSION)
+            .unwrap_or(1)
     }
 
     /// Update the platform fee rate. Admin only.
@@ -598,7 +618,12 @@ impl EscrowContract {
             .get(&DataKey::CngnContract)
             .expect("Not initialized");
         let token_client = token::Client::new(&env, &token);
-        token_client.transfer(&env.current_contract_address(), &destination, &amount);
+        transfer_checked(
+            &token_client,
+            &env.current_contract_address(),
+            &destination,
+            &amount,
+        );
         env.storage()
             .instance()
             .set(&DataKey::AccruedFees, &(accrued_fees - amount));
@@ -646,6 +671,209 @@ impl EscrowContract {
     /// Alias for [`Self::get_settlement_receipt_id`].
     pub fn get_receipt_id(env: Env, trade_id: u64) -> Option<u64> {
         Self::get_settlement_receipt_id(env, trade_id)
+    }
+
+    // -----------------------------------------------------------------------
+    // Closed-trade cleanup and legacy metadata migration (#808, #809)
+    // -----------------------------------------------------------------------
+
+    /// True when `trade_id` is a terminal trade whose operational storage can
+    /// be removed without losing settlement or dispute audit records.
+    ///
+    /// Eligibility requires all of:
+    /// - the trade exists and is `Completed` or `Cancelled`;
+    /// - a `SettlementReceipt` has been issued for the terminal outcome;
+    /// - the trade is not flagged frozen; and
+    /// - no pending (unexecuted, uncancelled) timelock clawback targets it.
+    pub fn is_trade_cleanup_eligible(env: Env, trade_id: u64) -> bool {
+        let key = DataKey::Trade(trade_id);
+        if !env.storage().persistent().has(&key) {
+            return false;
+        }
+        let trade: Trade = Self::load_trade(&env, &key);
+        Self::trade_is_cleanup_eligible(&env, trade_id, &trade)
+    }
+
+    /// Alias for [`Self::is_trade_cleanup_eligible`].
+    pub fn can_cleanup_closed_trade(env: Env, trade_id: u64) -> bool {
+        Self::is_trade_cleanup_eligible(env, trade_id)
+    }
+
+    /// Remove operational storage for an eligible closed trade. Admin only.
+    ///
+    /// The `SettlementReceipt`, `DisputeData`, `DisputeResolution`,
+    /// `DisputeVotes`, and `ClawbackTotal` audit records are deliberately kept.
+    pub fn cleanup_closed_trade(env: Env, trade_id: u64) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Not initialized");
+        admin.require_auth();
+
+        let key = DataKey::Trade(trade_id);
+        assert!(
+            env.storage().persistent().has(&key),
+            "Trade not found"
+        );
+        let trade: Trade = Self::load_trade(&env, &key);
+        assert!(
+            Self::is_terminal_status(&trade.status),
+            "Trade must be in a terminal state to clean up"
+        );
+        assert!(
+            env.storage()
+                .persistent()
+                .has(&DataKey::SettlementReceipt(trade_id)),
+            "Settlement receipt required before cleanup"
+        );
+        assert!(
+            !env.storage()
+                .persistent()
+                .get::<_, bool>(&DataKey::FrozenTrade(trade_id))
+                .unwrap_or(false),
+            "Frozen trade cannot be cleaned up"
+        );
+        assert!(
+            !Self::has_pending_trade_timelock(&env, trade_id),
+            "Trade has pending timelock operations"
+        );
+
+        // Remove legacy per-submitter evidence keys before dropping the list.
+        let evidence_list: Vec<EvidenceRecord> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::EvidenceList(trade_id))
+            .unwrap_or(Vec::new(&env));
+        for record in evidence_list.iter() {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::Evidence(trade_id, record.submitter));
+        }
+
+        let persistent = env.storage().persistent();
+        persistent.remove(&key);
+        persistent.remove(&DataKey::TradeHistory(trade_id));
+        persistent.remove(&DataKey::EvidenceList(trade_id));
+        persistent.remove(&DataKey::VideoProof(trade_id));
+        persistent.remove(&DataKey::Manifest(trade_id));
+        persistent.remove(&DataKey::ReleaseSequence(trade_id));
+        persistent.remove(&DataKey::CancelRequest(trade_id));
+        persistent.remove(&DataKey::PathPaymentIntent(trade_id));
+        persistent.remove(&DataKey::ExtensionCount(trade_id));
+        persistent.remove(&DataKey::OriginalDeadline(trade_id));
+        persistent.remove(&DataKey::TradeTerms(trade_id));
+        persistent.remove(&DataKey::FrozenTrade(trade_id));
+
+        TradeCleanedEvent {
+            trade_id,
+            admin,
+            timestamp: env.ledger().timestamp(),
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
+        Self::bump_instance_ttl(&env);
+    }
+
+    /// Per-trade optional metadata version. `0` means the trade predates the
+    /// metadata version marker and is a legacy trade candidate.
+    pub fn get_trade_metadata_version(env: Env, trade_id: u64) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::TradeMetadataVersion(trade_id))
+            .unwrap_or(0)
+    }
+
+    /// True when an existing trade still needs legacy metadata backfill.
+    pub fn needs_legacy_migration(env: Env, trade_id: u64) -> bool {
+        if !env.storage().persistent().has(&DataKey::Trade(trade_id)) {
+            return false;
+        }
+        Self::get_trade_metadata_version(env, trade_id) < CURRENT_TRADE_METADATA_VERSION
+    }
+
+    /// Backfill missing optional metadata for a legacy trade. Admin only.
+    ///
+    /// Guards:
+    /// - the trade must exist;
+    /// - its stored metadata version must be below `CURRENT_TRADE_METADATA_VERSION`
+    ///   (rejects a second migration); and
+    /// - the instance schema version must not be newer than this contract build.
+    ///
+    /// Existing optional entries are never overwritten. Missing `TradeTerms`
+    /// fall back to the trade's bound token plus the live fee and treasury at
+    /// migration time, matching the legacy settlement fallback.
+    pub fn migrate_legacy_trade(env: Env, trade_id: u64) -> bool {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Not initialized");
+        admin.require_auth();
+
+        assert!(
+            env.storage().persistent().has(&DataKey::Trade(trade_id)),
+            "Trade not found"
+        );
+        let trade: Trade = Self::load_trade(&env, &DataKey::Trade(trade_id));
+
+        let stored_version = Self::get_trade_metadata_version(env.clone(), trade_id);
+        assert!(
+            stored_version < CURRENT_TRADE_METADATA_VERSION,
+            "Trade metadata already migrated"
+        );
+        assert!(
+            Self::get_schema_version(env.clone()) <= CURRENT_SCHEMA_VERSION,
+            "Unsupported schema version"
+        );
+
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::TradeTerms(trade_id))
+        {
+            let fee_bps: u32 = env.storage().instance().get(&DataKey::FeeBps).unwrap_or(0);
+            let treasury: Address = env
+                .storage()
+                .instance()
+                .get(&DataKey::Treasury)
+                .expect("Not initialized");
+            env.storage().persistent().set(
+                &DataKey::TradeTerms(trade_id),
+                &TradeTerms {
+                    token: trade.token.clone(),
+                    fee_bps,
+                    treasury,
+                },
+            );
+        }
+
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::ReleaseSequence(trade_id))
+        {
+            env.storage().persistent().set(
+                &DataKey::ReleaseSequence(trade_id),
+                &Self::default_release_sequence(&trade),
+            );
+        }
+
+        env.storage().persistent().set(
+            &DataKey::TradeMetadataVersion(trade_id),
+            &CURRENT_TRADE_METADATA_VERSION,
+        );
+
+        LegacyTradeMigratedEvent {
+            trade_id,
+            admin,
+            metadata_version: CURRENT_TRADE_METADATA_VERSION,
+            timestamp: env.ledger().timestamp(),
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
+        Self::bump_instance_ttl(&env);
+        true
     }
 
     // -----------------------------------------------------------------------
@@ -807,7 +1035,8 @@ impl EscrowContract {
             );
 
             let token_client = token::Client::new(&env, &trade.token);
-            token_client.transfer(
+            transfer_checked(
+                &token_client,
                 &env.current_contract_address(),
                 &clawback_op.destination,
                 &clawback_op.clawback_amount,
@@ -978,7 +1207,8 @@ impl EscrowContract {
 
         // Transfer clawback funds out of escrow
         let token_client = token::Client::new(&env, &trade.token);
-        token_client.transfer(
+        transfer_checked(
+            &token_client,
             &env.current_contract_address(),
             &destination,
             &clawback_amount,
@@ -1276,6 +1506,48 @@ impl EscrowContract {
         matches!(status, TradeStatus::Completed | TradeStatus::Cancelled)
     }
 
+    /// Shared eligibility check for `is_trade_cleanup_eligible` and
+    /// `cleanup_closed_trade`.
+    fn trade_is_cleanup_eligible(env: &Env, trade_id: u64, trade: &Trade) -> bool {
+        Self::is_terminal_status(&trade.status)
+            && env
+                .storage()
+                .persistent()
+                .has(&DataKey::SettlementReceipt(trade_id))
+            && !env
+                .storage()
+                .persistent()
+                .get::<_, bool>(&DataKey::FrozenTrade(trade_id))
+                .unwrap_or(false)
+            && !Self::has_pending_trade_timelock(env, trade_id)
+    }
+
+    /// True when an unexecuted, uncancelled timelock clawback still targets
+    /// `trade_id`.
+    fn has_pending_trade_timelock(env: &Env, trade_id: u64) -> bool {
+        let next_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextTimelockId)
+            .unwrap_or(0);
+        let mut id = 0u64;
+        while id < next_id {
+            if let Some(op) = env
+                .storage()
+                .persistent()
+                .get::<_, QueuedOperation>(&DataKey::TimelockOperation(id))
+                && !op.executed
+                && !op.cancelled
+                && let TimelockOpPayload::Clawback(clawback) = op.payload
+                && clawback.trade_id == trade_id
+            {
+                return true;
+            }
+            id += 1;
+        }
+        false
+    }
+
     /// Reject any operation that would mutate a trade after its terminal outcome.
     fn assert_trade_not_terminal(trade: &Trade) {
         assert!(
@@ -1509,6 +1781,10 @@ impl EscrowContract {
             &DataKey::ReleaseSequence(trade_id),
             &Self::default_release_sequence(&trade),
         );
+        env.storage().persistent().set(
+            &DataKey::TradeMetadataVersion(trade_id),
+            &CURRENT_TRADE_METADATA_VERSION,
+        );
         Self::record_trade_event(
             &env,
             trade_id,
@@ -1552,7 +1828,12 @@ impl EscrowContract {
         );
         trade.buyer.require_auth();
         let token_client = token::Client::new(&env, &trade.token);
-        token_client.transfer(&trade.buyer, env.current_contract_address(), &trade.amount);
+        transfer_checked(
+            &token_client,
+            &trade.buyer,
+            &env.current_contract_address(),
+            &trade.amount,
+        );
         let now = env.ledger().timestamp();
         trade.status = TradeStatus::Funded;
         trade.funded_at = Some(now);
@@ -1626,7 +1907,7 @@ impl EscrowContract {
         let source_client = token::Client::new(&env, &source_token);
         let contract_addr = env.current_contract_address();
 
-        source_client.transfer(&trade.buyer, &contract_addr, &source_amount);
+        transfer_checked(&source_client, &trade.buyer, &contract_addr, &source_amount);
         let cngn_client = token::Client::new(&env, &trade.token);
         let cngn_before = cngn_client.balance(&contract_addr);
 
@@ -1939,7 +2220,8 @@ impl EscrowContract {
 
         // Return funds to buyer
         let token_client = token::Client::new(&env, &trade.token);
-        token_client.transfer(
+        transfer_checked(
+            &token_client,
             &env.current_contract_address(),
             &trade.buyer,
             &refund_amount,
@@ -2173,7 +2455,8 @@ impl EscrowContract {
     fn execute_cancellation(env: &Env, trade: &mut Trade, refund_amount: i128, caller: Address) {
         if refund_amount > 0 {
             let token_client = token::Client::new(env, &trade.token);
-            token_client.transfer(
+            transfer_checked(
+                &token_client,
                 &env.current_contract_address(),
                 &trade.buyer,
                 &refund_amount,
@@ -2296,7 +2579,8 @@ impl EscrowContract {
         assert!(seller_amount >= 0, "seller_amount must be non-negative");
         assert!(fee_amount >= 0, "fee_amount must be non-negative");
         let token_client = token::Client::new(&env, &trade.token);
-        token_client.transfer(
+        transfer_checked(
+            &token_client,
             &env.current_contract_address(),
             &trade.seller,
             &seller_amount,
@@ -2424,6 +2708,15 @@ impl EscrowContract {
             .get(&DataKey::DisputeData(trade_id))
     }
 
+    /// Retrieve the immutable resolution record for a settled dispute, if any.
+    /// The record preserves the mediator assignment snapshot taken at
+    /// resolution time, even after later registry or weight changes.
+    pub fn get_dispute_resolution(env: Env, trade_id: u64) -> Option<DisputeResolutionRecord> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::DisputeResolution(trade_id))
+    }
+
     /// Resolve a disputed trade with loss-sharing payouts.
     /// Only the registered mediator may call this.
     ///
@@ -2480,7 +2773,13 @@ impl EscrowContract {
             "Trade value requires a mediator quorum; use cast_dispute_vote"
         );
 
-        Self::settle_dispute(&env, trade_id, seller_gets_bps, mediator);
+        let weight = Self::get_mediator_weight(env.clone(), mediator.clone());
+        let mut snapshots = Vec::new(&env);
+        snapshots.push_back(MediatorAssignmentSnapshot {
+            mediator: mediator.clone(),
+            weight,
+        });
+        Self::settle_dispute(&env, trade_id, seller_gets_bps, mediator, snapshots, false);
     }
 
     /// Apply a decided dispute outcome: compute the split, move the funds, and
@@ -2489,7 +2788,14 @@ impl EscrowContract {
     /// Shared by the single-mediator path and both quorum paths so all three
     /// settle identically — the only difference between them is who is allowed
     /// to decide `seller_gets_bps`, never how the money is split (#195).
-    fn settle_dispute(env: &Env, trade_id: u64, seller_gets_bps: u32, mediator: Address) {
+    fn settle_dispute(
+        env: &Env,
+        trade_id: u64,
+        seller_gets_bps: u32,
+        mediator: Address,
+        mediator_snapshots: Vec<MediatorAssignmentSnapshot>,
+        via_quorum: bool,
+    ) {
         let env = env.clone();
         Self::assert_trade_not_frozen(&env, trade_id);
         // 2. Load and validate trade
@@ -2534,7 +2840,12 @@ impl EscrowContract {
         let token_client = token::Client::new(&env, &trade.token);
 
         if seller_net > 0 {
-            token_client.transfer(&env.current_contract_address(), &trade.seller, &seller_net);
+            transfer_checked(
+                &token_client,
+                &env.current_contract_address(),
+                &trade.seller,
+                &seller_net,
+            );
         }
         if fee > 0 {
             let accrued_fees: i128 = env
@@ -2547,7 +2858,12 @@ impl EscrowContract {
                 .set(&DataKey::AccruedFees, &(accrued_fees + fee));
         }
         if buyer_refund > 0 {
-            token_client.transfer(&env.current_contract_address(), &trade.buyer, &buyer_refund);
+            transfer_checked(
+                &token_client,
+                &env.current_contract_address(),
+                &trade.buyer,
+                &buyer_refund,
+            );
         }
 
         // 6. Update trade state
@@ -2558,6 +2874,29 @@ impl EscrowContract {
         Self::update_release_sequence(&env, &trade, |sequence, at| {
             sequence.resolved_at = Some(at);
         });
+
+        // Preserve the mediator assignment snapshot with the resolution record
+        // so later registry changes cannot rewrite who decided this dispute.
+        let mediator_weight = mediator_snapshots
+            .iter()
+            .find(|snapshot| snapshot.mediator == mediator)
+            .map(|snapshot| snapshot.weight)
+            .unwrap_or_else(|| Self::get_mediator_weight(env.clone(), mediator.clone()));
+        env.storage().persistent().set(
+            &DataKey::DisputeResolution(trade_id),
+            &DisputeResolutionRecord {
+                trade_id,
+                mediator: mediator.clone(),
+                mediator_weight,
+                seller_gets_bps,
+                seller_payout: seller_net,
+                buyer_refund,
+                fee_amount: fee,
+                resolved_at: now,
+                via_quorum,
+                mediator_snapshots,
+            },
+        );
 
         // Increment aggregate resolved counter
         let total_resolved: u64 = env
@@ -2907,7 +3246,22 @@ impl EscrowContract {
             .map(|vote| vote.mediator)
             .expect("winning outcome must have at least one vote");
 
-        Self::settle_dispute(env, trade_id, seller_gets_bps, mediator_of_record);
+        let mut snapshots = Vec::new(env);
+        for vote in state.votes.iter() {
+            snapshots.push_back(MediatorAssignmentSnapshot {
+                mediator: vote.mediator,
+                weight: vote.weight,
+            });
+        }
+
+        Self::settle_dispute(
+            env,
+            trade_id,
+            seller_gets_bps,
+            mediator_of_record,
+            snapshots,
+            true,
+        );
 
         DisputeQuorumResolvedEvent {
             trade_id,

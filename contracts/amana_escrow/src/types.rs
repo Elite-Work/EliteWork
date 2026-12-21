@@ -190,6 +190,43 @@ pub struct DisputeRecord {
     pub disputed_at: u64,
 }
 
+/// Snapshot of a mediator's assigned weight at the time of dispute resolution.
+///
+/// The snapshot is stored with the resolution record so later registry changes
+/// (weight updates or mediator removal) never rewrite who decided the dispute
+/// or how much their vote counted.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediatorAssignmentSnapshot {
+    pub mediator: Address,
+    pub weight: u32,
+}
+
+/// Persistent record of how a disputed trade was resolved.
+///
+/// Stored under `DataKey::DisputeResolution(trade_id)` once settlement succeeds.
+/// The record keeps the mediator assignment snapshot independent from the live
+/// mediator registry and from the append-only resolution event stream.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisputeResolutionRecord {
+    pub trade_id: u64,
+    /// Mediator of record (for quorum resolution, the first voter for the winning outcome).
+    pub mediator: Address,
+    /// Weight of the mediator of record at resolution time.
+    pub mediator_weight: u32,
+    /// The decided split, in basis points to the seller.
+    pub seller_gets_bps: u32,
+    pub seller_payout: i128,
+    pub buyer_refund: i128,
+    pub fee_amount: i128,
+    pub resolved_at: u64,
+    /// Whether the decision came from the quorum/fallback path.
+    pub via_quorum: bool,
+    /// Snapshot of every mediator assignment that decided the dispute.
+    pub mediator_snapshots: Vec<MediatorAssignmentSnapshot>,
+}
+
 /// Record of a video proof submitted for a trade.
 /// Only one video proof is allowed per trade (stored under DataKey::VideoProof).
 #[contracttype]
@@ -342,6 +379,11 @@ pub enum DataKey {
     NextSettlementReceiptId,
     /// Settlement receipt issued for a trade's terminal outcome.
     SettlementReceipt(u64),
+    /// Persistent resolution record with mediator assignment snapshots (#806).
+    DisputeResolution(u64),
+    /// Per-trade optional metadata version used by legacy migration guards (#809).
+    /// Absent means the trade predates the metadata version marker.
+    TradeMetadataVersion(u64),
 }
 
 #[contracttype]

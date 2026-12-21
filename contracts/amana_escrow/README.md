@@ -17,6 +17,31 @@ This crate contains the Soroban escrow contract used by Amana.
 - Terminal trades reject further lifecycle, freeze/unfreeze, and queued-clawback
   operations.
 
+## Dispute resolution records, cleanup, and legacy migration
+
+- `resolve_dispute`, quorum settlement, and fallback settlement persist a
+  `DisputeResolutionRecord` under `DataKey::DisputeResolution(trade_id)`. The
+  record snapshots the deciding mediator, their weight, the payouts, and the full
+  mediator assignment list used for the decision. Later weight updates or
+  mediator removal do not change the stored snapshot. Read it with
+  `get_dispute_resolution`.
+- Settlement token transfers use `try_transfer` and reject any unsuccessful
+  result with `"Token transfer failed"` before trade state is updated.
+- `is_trade_cleanup_eligible` (alias `can_cleanup_closed_trade`) defines safe
+  cleanup: the trade must exist, be `Completed` or `Cancelled`, have a settlement
+  receipt, not be frozen, and have no pending timelock clawback. Admin-only
+  `cleanup_closed_trade` applies those guards, removes operational trade storage
+  (trade record, history, evidence, proof, manifest, release sequence, cancel
+  request, path intent, extension counters, and terms), and preserves settlement
+  and dispute audit records. Emits `TRDCLN`.
+- Legacy trades missing optional metadata report metadata version `0` and
+  `needs_legacy_migration = true`. Admin-only `migrate_legacy_trade` backfills
+  missing `TradeTerms` and `ReleaseSequence` entries without overwriting existing
+  metadata, records `CURRENT_TRADE_METADATA_VERSION`, and rejects a second
+  migration. Emits `TRDMIG`.
+- `CURRENT_SCHEMA_VERSION` is now `2`. Instances created before schema
+  versioning report `1`, as before.
+
 ## Documentation
 
 - [Public Interface](INTERFACE.md): every public entrypoint, its parameters, required auth, and the trade state transitions it allows — start here if you are integrating without reading the Rust source
@@ -108,6 +133,8 @@ For production upgrades, these compatibility expectations must remain stable:
   - `Trade(u64)`
   - `Mediator` and `MediatorRegistry(Address)`
   - `DisputeData(u64)`, `EvidenceList(u64)`, `VideoProof(u64)`, `Manifest(u64)`
+- New keys are appended to `DataKey`: `DisputeResolution(u64)` and
+  `TradeMetadataVersion(u64)`. Appending does not change existing key encodings.
 - `initialize` remains one-time and rejects reinitialization.
 - Legacy mediator compatibility is preserved:
   - `set_mediator()` legacy slot continues to interoperate with `add_mediator()` registry entries.

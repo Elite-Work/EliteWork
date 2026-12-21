@@ -134,6 +134,29 @@ The Soroban escrow contract lives in `contracts/amana_escrow`.
   ```
   (see [stellar.md](../api/stellar.md#contract-state)).
 
+## Contract and Backend Configuration Parity Canary
+
+Before shifting traffic after a backend or Soroban contract deployment, run the
+configuration parity canary (`scripts/check-contract-config-parity.mjs`) against
+the deployed contract manifest and target backend environment:
+
+```bash
+node scripts/check-contract-config-parity.mjs \
+  --manifest path/to/contract-manifest.json \
+  --health-url https://<backend-host>/health/ready
+```
+
+- **Owner**: Release Engineer / Platform Infra (`owner: platform-infra`)
+- **Threshold**: **0 mismatches tolerated** (100% parity required across
+  `STELLAR_NETWORK`, `STELLAR_NETWORK_PASSPHRASE`, RPC host network,
+  `AMANA_ESCROW_CONTRACT_ID`, `USDC_CONTRACT_ID`, and `TOKEN_DECIMALS`).
+- **Privacy**: Secret-shaped variables are redacted and contract IDs are masked
+  in canary output; no participant wallet addresses are logged.
+- **On failure (exit code 1)**: Halt traffic shift immediately, reconcile the
+  mismatched environment variable or contract manifest, and re-run the canary
+  until it exits `0`. If the mismatch is already live, follow
+  [rollback.md](./rollback.md).
+
 ## Post-deploy verification
 
 1. `GET /health/ready` and `GET /health/startup` return `200`.

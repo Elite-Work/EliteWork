@@ -19,8 +19,9 @@ export type AlertType =
   | "outbox_critical_gaps"
   | "outbox_scan_failed"
   | "synthetic_probe_failure"
-  | "evidence_mediator_probe_failure"
-  | "pii_log_leak_detected";
+  | "pii_log_leak_detected"
+  | "push_provider_degraded"
+  | "pilot_tx_repeated_failure";
 
 export interface AlertPayload {
   type: AlertType;
@@ -37,7 +38,7 @@ export class AlertService {
   private readonly alertWebhookUrl: string | undefined;
   private readonly alertWebhookSecret: string | undefined;
   private readonly cooldownMs: number;
-  private readonly lastSentAt = new Map<AlertType, number>();
+  private readonly lastSentAt = new Map<string, number>();
 
   constructor(
     alertWebhookUrl: string | undefined = env.ALERT_WEBHOOK_URL,
@@ -62,9 +63,13 @@ export class AlertService {
     const dedupeWindowMs = registryEntry.dedupeWindowMs ?? this.cooldownMs;
 
     const now = Date.now();
-    const lastSent = this.lastSentAt.get(type);
+    const groupKey =
+      typeof details.groupKey === "string" && details.groupKey.trim().length > 0
+        ? `${type}:${details.groupKey.trim()}`
+        : type;
+    const lastSent = this.lastSentAt.get(groupKey);
     if (lastSent !== undefined && now - lastSent < dedupeWindowMs) {
-      appLogger.debug({ type }, "Alert suppressed by cooldown");
+      appLogger.debug({ type, groupKey }, "Alert suppressed by cooldown");
       return;
     }
 
@@ -101,8 +106,8 @@ export class AlertService {
         return;
       }
 
-      this.lastSentAt.set(type, now);
-      appLogger.info({ type }, "Alert dispatched successfully");
+      this.lastSentAt.set(groupKey, now);
+      appLogger.info({ type, groupKey }, "Alert dispatched successfully");
     } catch (error) {
       appLogger.error({ error, type }, "Failed to dispatch alert");
     }
@@ -115,6 +120,11 @@ export class AlertService {
   resetCooldown(type?: AlertType): void {
     if (type) {
       this.lastSentAt.delete(type);
+      for (const key of this.lastSentAt.keys()) {
+        if (key.startsWith(`${type}:`)) {
+          this.lastSentAt.delete(key);
+        }
+      }
       return;
     }
     this.lastSentAt.clear();

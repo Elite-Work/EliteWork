@@ -127,6 +127,20 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     // underlying gap until someone's had a chance to patch the denylist.
     dedupeWindowMs: 24 * 60 * 60_000,
   },
+  push_provider_degraded: {
+    routing: "ticket",
+    runbookUrl: "docs/runbooks/push-notification-delivery.md",
+    description: "Push notification delivery latency or provider error rate exceeded threshold.",
+    dedupeWindowMs: 15 * 60_000,
+  },
+  pilot_tx_repeated_failure: {
+    routing: "page",
+    runbookUrl: "docs/alert-routing-policy.md#pilot-transaction-failure-grouping",
+    description: "Repeated pilot transaction failures detected for a cooperative/operation group.",
+    // Group bursts per (cooperative, operation, error_class) using details.groupKey
+    // and suppress duplicate pages for 10 minutes.
+    dedupeWindowMs: 10 * 60_000,
+  },
 };
 
 export function getAlertRegistryEntry(type: AlertType): AlertRegistryEntry {

@@ -720,97 +720,157 @@ export function recordBulkImport(outcome: BulkImportOutcome, count: number): voi
 }
 
 // ---------------------------------------------------------------------------
-// Database replication lag vs. trade-write volume metrics (#849)
+// Push notification delivery latency & provider error metrics (#852)
 //
-// Low-cardinality infrastructure signals only (`replica_role`). Never attach
-// participant wallet addresses, trade IDs, or user identifiers to these series.
+// Strictly low-cardinality, PII-free labels only (`provider`, `outcome`,
+// `error_class`). Never attach userAddress, device push token, or message
+// content to metric attributes.
 // ---------------------------------------------------------------------------
 
-export type DbReplicaRole = "reader" | "standby";
+export type PushNotificationProvider = "expo" | "fcm" | "apns" | "unknown";
 
-export interface DbReplicationMetricsRecorder {
-  recordDbReplicationLag(
-    replicaRole: DbReplicaRole,
-    lagSeconds: number,
-    tradeWriteRatePerSec: number,
+export type PushNotificationOutcome =
+  | "delivered"
+  | "provider_error"
+  | "rate_limited"
+  | "timeout"
+  | "invalid_token"
+  | "network_error";
+
+export type PushNotificationErrorClass =
+  | "none"
+  | "4xx"
+  | "5xx"
+  | "rate_limited"
+  | "timeout"
+  | "invalid_token"
+  | "network_error";
+
+export interface PushMetricsRecorder {
+  recordPushNotificationDelivery(
+    provider: PushNotificationProvider,
+    outcome: PushNotificationOutcome,
+    durationMs: number,
+    errorClass: PushNotificationErrorClass,
   ): void;
 }
 
-let customDbReplicationRecorder: DbReplicationMetricsRecorder | null = null;
-let dbReplicationLagHistogram: Histogram | undefined;
-let dbTradeWriteRateHistogram: Histogram | undefined;
+const ALLOWED_PUSH_PROVIDERS: ReadonlySet<string> = new Set(["expo", "fcm", "apns", "unknown"]);
 
-export function __setDbReplicationRecorderForTests(
-  recorder: DbReplicationMetricsRecorder | null,
-): void {
-  customDbReplicationRecorder = recorder;
+let customPushRecorder: PushMetricsRecorder | null = null;
+let pushDeliveriesCounter: Counter | undefined;
+let pushDeliveryDurationHistogram: Histogram | undefined;
+
+export function __setPushMetricsRecorderForTests(recorder: PushMetricsRecorder | null): void {
+  customPushRecorder = recorder;
 }
 
-export function __resetDbReplicationMetricsForTests(): void {
-  customDbReplicationRecorder = null;
-  dbReplicationLagHistogram = undefined;
-  dbTradeWriteRateHistogram = undefined;
+export function __resetPushMetricsForTests(): void {
+  customPushRecorder = null;
+  pushDeliveriesCounter = undefined;
+  pushDeliveryDurationHistogram = undefined;
 }
 
-function getDbReplicationLagHistogram(): Histogram {
-  if (!dbReplicationLagHistogram) {
-    dbReplicationLagHistogram = getMeter().createHistogram(
-      "db_replication_lag_seconds",
+function getPushDeliveriesCounter(): Counter {
+  if (!pushDeliveriesCounter) {
+    pushDeliveriesCounter = getMeter().createCounter("push_notification_deliveries_total", {
+      description:
+        "Push notification delivery attempts labelled by provider, outcome, and error_class.",
+    });
+  }
+  return pushDeliveriesCounter;
+}
+
+function getPushDeliveryDurationHistogram(): Histogram {
+  if (!pushDeliveryDurationHistogram) {
+    pushDeliveryDurationHistogram = getMeter().createHistogram(
+      "push_notification_delivery_duration_ms",
       {
-        description:
-          "Observed PostgreSQL/Aurora replica replay lag in seconds, labelled by replica_role.",
-        unit: "seconds",
+        description: "Push notification provider delivery latency in milliseconds.",
+        unit: "ms",
         advice: {
-          explicitBucketBoundaries: [0.1, 0.5, 1, 2, 5, 15, 30, 60, 120],
+          explicitBucketBoundaries: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000],
         },
       },
     );
   }
-  return dbReplicationLagHistogram;
+  return pushDeliveryDurationHistogram;
 }
 
-function getDbTradeWriteRateHistogram(): Histogram {
-  if (!dbTradeWriteRateHistogram) {
-    dbTradeWriteRateHistogram = getMeter().createHistogram(
-      "db_trade_write_rate_per_second",
-      {
-        description:
-          "Observed trade-write rate per second sampled alongside replication lag.",
-        unit: "1/s",
-        advice: {
-          explicitBucketBoundaries: [0.1, 0.5, 1, 2, 5, 10, 25, 50, 100],
-        },
-      },
-    );
+/** Normalize an arbitrary provider label to a bounded, low-cardinality enum. */
+export function normalizePushProvider(provider?: string): PushNotificationProvider {
+  const normalized = (provider ?? "unknown").trim().toLowerCase();
+  if (ALLOWED_PUSH_PROVIDERS.has(normalized)) {
+    return normalized as PushNotificationProvider;
   }
-  return dbTradeWriteRateHistogram;
+  return "unknown";
 }
 
 /**
- * Record a replication lag sample paired with concurrent trade-write volume.
- * Negative or non-finite readings are clamped to 0 so dashboards and alerts
- * never ingest NaN or negative lag values.
+ * Classify a push provider failure into a bounded outcome + error class without
+ * exposing raw provider payloads, device tokens, or participant identifiers.
  */
-export function recordDbReplicationLag(
-  replicaRole: DbReplicaRole,
-  lagSeconds: number,
-  tradeWriteRatePerSec: number,
-): void {
-  const safeLag = Number.isFinite(lagSeconds) && lagSeconds > 0 ? lagSeconds : 0;
-  const safeRate =
-    Number.isFinite(tradeWriteRatePerSec) && tradeWriteRatePerSec > 0
-      ? tradeWriteRatePerSec
-      : 0;
+export function classifyPushProviderError(
+  error: unknown,
+  statusCode?: number,
+): { outcome: PushNotificationOutcome; errorClass: PushNotificationErrorClass } {
+  if (statusCode === 429) {
+    return { outcome: "rate_limited", errorClass: "rate_limited" };
+  }
+  if (statusCode !== undefined && statusCode >= 500) {
+    return { outcome: "provider_error", errorClass: "5xx" };
+  }
+  if (statusCode !== undefined && statusCode >= 400) {
+    const msg = error instanceof Error ? error.message : String(error ?? "");
+    if (/device\s*not\s*registered|invalid\s*token|unregistered/i.test(msg)) {
+      return { outcome: "invalid_token", errorClass: "invalid_token" };
+    }
+    return { outcome: "provider_error", errorClass: "4xx" };
+  }
 
-  if (customDbReplicationRecorder) {
-    customDbReplicationRecorder.recordDbReplicationLag(
-      replicaRole,
-      safeLag,
-      safeRate,
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (/timeout|timed out|abort/i.test(message)) {
+    return { outcome: "timeout", errorClass: "timeout" };
+  }
+  if (/rate\s*limit|too\s*many\s*requests|429/i.test(message)) {
+    return { outcome: "rate_limited", errorClass: "rate_limited" };
+  }
+  if (/device\s*not\s*registered|invalid\s*token|unregistered/i.test(message)) {
+    return { outcome: "invalid_token", errorClass: "invalid_token" };
+  }
+  return { outcome: "network_error", errorClass: "network_error" };
+}
+
+/**
+ * Record one push notification delivery attempt and its end-to-end provider
+ * latency. Negative or non-finite durations are clamped to 0.
+ */
+export function recordPushNotificationDelivery(
+  provider: string | undefined,
+  outcome: PushNotificationOutcome,
+  durationMs: number,
+  errorClass: PushNotificationErrorClass = outcome === "delivered" ? "none" : "network_error",
+): void {
+  const safeProvider = normalizePushProvider(provider);
+  const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+
+  if (customPushRecorder) {
+    customPushRecorder.recordPushNotificationDelivery(
+      safeProvider,
+      outcome,
+      safeDurationMs,
+      errorClass,
     );
     return;
   }
 
-  getDbReplicationLagHistogram().record(safeLag, { replica_role: replicaRole });
-  getDbTradeWriteRateHistogram().record(safeRate, { replica_role: replicaRole });
+  getPushDeliveriesCounter().add(1, {
+    provider: safeProvider,
+    outcome,
+    error_class: errorClass,
+  });
+  getPushDeliveryDurationHistogram().record(safeDurationMs, {
+    provider: safeProvider,
+    outcome,
+  });
 }

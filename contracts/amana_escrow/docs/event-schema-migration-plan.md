@@ -192,6 +192,8 @@ async function handleClawbackExecuted(event: ContractEvent): Promise<void> {
 |---|---|---|
 | 1 (baseline) | All original lifecycle events (`TRDCRT`, `TRDFND`, `DELCNF`, `RELSD`, `DISINI`, `DISRES`, `EVDSUB`, `VIDPRF`, `MNFST`, `MEDADD`, `MEDREM`, `TRDCAN`, `UPGRAD`, `PTHINT`, `PTHPAY`) | shape locked, no version field |
 | 1 (v1.1) | `ClawbackExecutedEvent` introduced with `schema_version = 1` field | `CLWBCK` (new) |
+| 1 (#798) | `SettlementReceiptEvent` introduced with `receipt_id`, `trade_id`, `status`, `timestamp`, and `schema_version` fields. Emitted before the existing terminal lifecycle event, which keeps its shape and stays last. | `STLRCP` (new) |
+| 1 (#498) | Schema synced with the already-emitted freeze events: `TradeFrozenEvent` includes `schema_version`; `TradeUnfrozenEvent` topic is `TRDUFZ` and includes `schema_version`. | `TRDFRZ`, `TRDUFZ` |
 
 ---
 

@@ -60,6 +60,7 @@ Allows users to browse, filter, refresh, and inspect their escrow trades across 
 - **Empty State & CTA (#54):** Displays a dedicated empty state graphic and "Create Trade" CTA when no trades match the selected filter.
 - **Error Banner:** Displays network or API failures via `AdminErrorBanner` with inline retry button and mailto support link (`buildSupportMailto`).
 - **Trade Cards:** Displays trade ID, status badge, USDC amount, buyer/seller truncated addresses, and creation timestamps. Tap navigates to `TradeDetailScreen`.
+- **Cached details:** Fresh trade details are cached in SQLite. If the first load fails and a cached copy exists, `TradeDetailScreen` shows it with a `CachedTradeBanner`. While offline the banner explains saved data is shown; after reconnection it changes to **“Saved trade details need refresh”** with a **Refresh** action that stays until a live fetch succeeds.
 
 ---
 
@@ -102,6 +103,7 @@ Serves as the operational hub for an active trade, allowing buyers to deposit fu
   - `Disputed`: View dispute details, submit additional IPFS evidence.
 - **Timeline & Proof:** Displays tracking steps (Created → Funded → In Transit → Delivered → Completed) with timestamps and transaction hashes.
 - **Copy & Share:** Quick tap-to-copy for trade IDs, transaction hashes, and deep-link sharing.
+- **Cached data banner:** When saved details are shown, an offline notice becomes a **needs refresh** banner after NetInfo reconnects. The dispute initiation modal scrolls and stacks its buttons at large text sizes.
 
 ---
 
@@ -119,7 +121,8 @@ Allows trade participants or logistics drivers to capture photo/video verificati
 
 - **Camera & Library Permissions:** Requests camera and camera-roll permissions with clear explanation prompts.
 - **Preview & Retake:** Displays media preview with options to retake, delete, or confirm upload.
-- **Accessibility (#58):** Includes descriptive accessibility labels, hints, minimum 44px touch targets, and live-region announcements for upload progress and errors.
+- **Accessibility (#58):** Includes descriptive accessibility labels, hints, minimum 44px touch targets, live-region announcements for upload progress and errors, and large-text layouts that stack the header and media selector.
+- **Storage pre-check:** Before capture, checks free space via `expo-file-system`. Video requires at least 100 MB and photo at least 20 MB. Low space blocks capture with a **Not enough storage** alert. A probe failure shows a warning with **Cancel** and **Continue anyway**.
 - **IPFS Upload:** Packages binary evidence with metadata and submits to IPFS via Pinata/backend endpoint, updating the trade record.
 
 ---
@@ -140,6 +143,7 @@ Displays dispute claims, reason hashes, uploaded evidence items, and mediator st
 - **Evidence Vault:** Lists all IPFS-pinned evidence records, photos, and video proof submitted by either party.
 - **Mediator Status:** Displays whether single-mediator or multi-mediator quorum resolution applies and voting status.
 - **Navigation:** Deep-link target for `amanavault://disputes/:id` with auth gating.
+- **Large text:** Content scrolls from the top at a font scale of 1.3 or higher, and the reference/body text wrap without line limits.
 
 ---
 

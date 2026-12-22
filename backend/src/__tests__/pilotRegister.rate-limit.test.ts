@@ -1,8 +1,8 @@
 import express from "express";
 import request from "supertest";
-import type { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
+import { Keypair } from "@stellar/stellar-sdk";
 import { createCooperativeRouter } from "../routes/cooperative.routes";
-import { CooperativeService } from "../services/cooperative.service";
 import { createPublicIpRateLimiter } from "../lib/rateLimit";
 import { RATE_LIMIT_CONFIG } from "../config/rateLimit";
 import { ErrorCode } from "../errors/errorCodes";
@@ -18,16 +18,28 @@ const PRESET = {
 
 const PAYLOAD = {
   name: "Plateau Grain Growers",
-  adminWallet: "GADMINWALLET",
+  adminWallet: Keypair.random().publicKey(),
   contactEmail: "contact@plateaugrain.coop",
   region: "Jos",
 };
 
 function buildApp(preset = PRESET, trustProxy = false) {
   const app = express();
+  const persisted: unknown[] = [];
+  const prisma = {
+    cooperative: {
+      create: jest.fn(async ({ data }: any) => {
+        const now = new Date();
+        const record = { ...data, createdAt: now, updatedAt: now };
+        persisted.push(record);
+        return record;
+      }),
+    },
+  } as unknown as PrismaClient;
+  app.locals.persistedCooperatives = persisted;
   if (trustProxy) app.set("trust proxy", 1);
   app.use(express.json());
-  const router = createCooperativeRouter({} as PrismaClient, createPublicIpRateLimiter(preset));
+  const router = createCooperativeRouter(prisma, createPublicIpRateLimiter(preset));
   app.use("/cooperatives", router);
   app.use("/api/cooperatives", router);
   app.use(errorHandler);
@@ -39,9 +51,6 @@ function register(app: express.Express, path = "/cooperatives/pilot-register") {
 }
 
 describe("POST /cooperatives/pilot-register rate limit", () => {
-  beforeEach(() => CooperativeService.clearPilotRegistrations());
-  afterAll(() => CooperativeService.clearPilotRegistrations());
-
   it("allows registrations up to the limit, then returns 429 without registering", async () => {
     const app = buildApp();
 
@@ -54,7 +63,7 @@ describe("POST /cooperatives/pilot-register rate limit", () => {
       message: PRESET.message,
       details: { limit: 2, windowMs: 60_000, retryAfterSeconds: 60 },
     });
-    expect(await new CooperativeService().listPilotCooperatives()).toHaveLength(2);
+    expect(app.locals.persistedCooperatives).toHaveLength(2);
   });
 
   it("counts invalid attempts against the quota", async () => {

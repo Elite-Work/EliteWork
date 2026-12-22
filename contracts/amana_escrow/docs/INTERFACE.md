@@ -26,6 +26,13 @@ open a PR to fix this file.
   string, such as `"Trade must be in Created status"`. There is no
   `Result`/error enum. Backends classify failures by matching the message.
   See [docs/contract-error-codes.md](../../../docs/contract-error-codes.md).
+- **Terminal trades.** `Completed` and `Cancelled` are terminal. Any lifecycle
+  transition, metadata write, `freeze_trade`, `unfreeze_trade`, or
+  `queue_clawback` on a terminal trade panics with `"Trade is in a terminal state"`
+  (existing status-specific guards still apply where already documented).
+- **Deadline boundary.** Deadlines are inclusive against ledger time: at
+  `now == expires_at` the trade is expired. `create_trade` rejects that deadline,
+  `extend_deadline` rejects it, and `claim_expiry_refund` accepts it.
 - **Pause.** When a guardian has paused the contract, the entrypoints marked
   **⏸ pausable** panic with `"contract is paused"`. No other entrypoint
   checks the pause flag.
@@ -120,10 +127,14 @@ Calls that act on a trade without changing its status:
 | `amount` | `i128` | `> 0` and `≤ MAX_TRADE_VALUE` (1e12). |
 | `buyer_loss_bps` | `u32` | `≤ 10_000`. |
 | `seller_loss_bps` | `u32` | `≤ 10_000`. The two loss shares must sum to exactly `10_000`. |
-| `expires_at` | `Option<u64>` | Optional delivery deadline. If set, it must be in the future. |
+| `expires_at` | `Option<u64>` | Optional delivery deadline. If set, it must be strictly after the current ledger timestamp. |
 
 - **Auth:** `buyer`.
 - **Transition:** none to `Created`.
+- **Effect:** Captures immutable `TradeTerms` for this trade: the escrow token,
+  the current `fee_bps`, and the treasury. A later `update_fee_bps` applies only
+  to trades created after the change. Existing trades settle using their captured
+  fee and token terms.
 - **Returns:** the new `trade_id`, computed as `(ledger_sequence << 32) | counter`.
 - **Event:** `[TRDCRT]`.
 
@@ -212,9 +223,11 @@ Calls that act on a trade without changing its status:
 
 - **Auth:** `caller`, who must be the buyer or the seller.
 - **Transition:** `Funded` to `Cancelled`. Requires `expires_at` to be set
-  and the current time to be at or after `expires_at`.
-- **Effect:** Full refund of `trade.amount` to the buyer.
-- **Event:** `[TRDEXP]`.
+  and the current time to be at or after `expires_at` (the deadline itself is
+  already expired).
+- **Effect:** Full refund of `trade.amount` to the buyer. Emits `[STLRCP]`
+  before `[TRDEXP]` and persists a `SettlementReceipt`.
+- **Event:** `[STLRCP]`, then `[TRDEXP]`.
 
 ### `extend_deadline(trade_id, new_deadline)`
 
@@ -330,7 +343,7 @@ trade status.
 
 | Function | Params | Rules / effect | Event |
 |----------|--------|----------------|-------|
-| `update_fee_bps` | `new_fee_bps: u32` | Must be in `[MIN_FEE_BPS, MAX_FEE_BPS]` = `[1, 500]`. | `[FEEUPD]` |
+| `update_fee_bps` | `new_fee_bps: u32` | Must be in `[MIN_FEE_BPS, MAX_FEE_BPS]` = `[1, 500]`. Applies only to trades created after the update; existing trades keep their captured fee terms. | `[FEEUPD]` |
 | `withdraw_fees` | `amount: i128, destination: Address` | `0 < amount ≤ get_accrued_fees()`. Transfers escrow token. | `[FEEWTH]` |
 | `set_mediator` | `mediator: Address` | Legacy single-mediator slot. Also adds the address to the registry. | `[MEDADD]` |
 | `add_mediator` | `mediator_address: Address` | Adds to the registry. | `[MEDADD]` |
@@ -383,7 +396,7 @@ These return or take an `operation_id`.
 
 | Function | Params | Effect | Event |
 |----------|--------|--------|-------|
-| `queue_clawback` | `trade_id: u64, clawback_amount: i128, destination: Address` | Queues a clawback that can run after the clawback delay (default 1 day). `clawback_amount > 0`. Returns `operation_id`. | `[TLKQUE]` |
+| `queue_clawback` | `trade_id: u64, clawback_amount: i128, destination: Address` | Queues a clawback that can run after the clawback delay (default 1 day). Requires a non-frozen, non-terminal `Funded` or `Disputed` trade with `0 < clawback_amount ≤ trade.amount`. Returns `operation_id`. | `[TLKQUE]` |
 | `execute_clawback` | `operation_id: u64` | After the delay: same checks and effects as `admin_clawback`, except it **does not** check `is_clawback_enabled`. | `[TLKEXE]` |
 | `queue_upgrade` | `new_wasm_hash: BytesN<32>` | Queues a WASM upgrade that can run after the upgrade delay (default 7 days). Returns `operation_id`. | `[UPGQUE]` |
 | `execute_upgrade` | `operation_id: u64` | After the delay: replaces the contract WASM. | `[UPGRAD]` |
@@ -396,7 +409,21 @@ before `execute_after` or after it has been cancelled. See
 
 ---
 
-## 7. Read-only views
+## 7. Settlement receipts
+
+Every terminal outcome (`Completed` or `Cancelled`) allocates a unique,
+monotonic `receipt_id` and persists a `SettlementReceipt` under
+`DataKey::SettlementReceipt(trade_id)`. The contract emits `[STLRCP]`
+(`SettlementReceiptEvent`, fields `receipt_id`, `trade_id`, `status`,
+`timestamp`, `schema_version`) before the existing lifecycle event. Existing
+lifecycle events keep their topic and payload shape, and remain the last event
+of the call. This covers release, dispute resolution (including quorum and
+fallback), cancellation, refund, expiry refund, and full clawback. Partial
+clawbacks do not issue a receipt because the trade is still active.
+
+---
+
+## 8. Read-only views
 
 None of these need auth, and none of them change state.
 
@@ -417,6 +444,10 @@ None of these need auth, and none of them change state.
 | `get_video_proof` | `trade_id` | `Option<VideoProofRecord>` |
 | `get_manifest` | `trade_id` | `Option<DeliveryManifestRecord>` |
 | `get_clawback_total` | `trade_id` | `i128`: the cumulative amount clawed back. |
+| `get_trade_terms` | `trade_id` | `Option<TradeTerms>`: captured token, `fee_bps`, and treasury. `None` for legacy trades without a snapshot. |
+| `get_trade_fee_bps` | `trade_id` | `u32`: fee rate applied when this trade settles (captured terms, or live fee for legacy trades). |
+| `get_settlement_receipt` | `trade_id` | `Option<SettlementReceipt>`: unique receipt issued for the terminal outcome. |
+| `get_settlement_receipt_id` | `trade_id` | `Option<u64>`: receipt identifier for a terminal trade. `get_receipt_id` is an alias. |
 | `get_claimed_amount` | `trade_id` | `i128`: for a `Completed` trade, `amount − clawback_total`. Otherwise `0`. |
 | `get_stream_accounting` | `trade_id` | `(amount, claimed, clawback_total)` |
 | `get_queued_operation` | `operation_id` | `Option<QueuedOperation>` |

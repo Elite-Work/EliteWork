@@ -211,7 +211,22 @@ describe("AdminAuditService.list", () => {
     const result = await service.list({ limit: 5 });
 
     expect(result.items).toHaveLength(1);
+    expect(result.items[0].outcome).toBe("SUCCESS");
     expect(result.pageInfo).toEqual({ nextCursor: null, hasNextPage: false, limit: 5 });
+  });
+
+  it("labels failed-action records distinctly in the response", async () => {
+    mockPrisma.adminActionAudit.findMany.mockResolvedValue([
+      makeRow({ action: "FAILED_POST_API_ADMIN_STREAMS_ID_SUSPEND", note: "HTTP 409" }),
+    ]);
+
+    const result = await service.list({ limit: 5 });
+
+    expect(result.items[0]).toMatchObject({
+      action: "FAILED_POST_API_ADMIN_STREAMS_ID_SUSPEND",
+      outcome: "FAILURE",
+      note: "HTTP 409",
+    });
   });
 
   it("rejects a malformed cursor without querying the database", async () => {

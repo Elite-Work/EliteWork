@@ -47,6 +47,14 @@ export function getCooperativeAdmins(cooperativeId: string): Set<string> {
   return parsePairs(cooperativePairsRaw()).get(cooperativeId.trim().toLowerCase()) ?? new Set();
 }
 
+/** Cooperative IDs whose legacy allowlist includes `address` as an admin. */
+export function getCooperativeAdminCooperativeIds(address: string): string[] {
+  const wallet = address.trim().toLowerCase();
+  return [...parsePairs(cooperativePairsRaw())]
+    .filter(([, admins]) => admins.has(wallet))
+    .map(([cooperativeId]) => cooperativeId);
+}
+
 /** Wallet addresses registered as members of `cooperativeId` (lowercase). */
 export function getCooperativeMembers(cooperativeId: string): string[] {
   const set = parsePairs(cooperativeMembersRaw()).get(cooperativeId.trim().toLowerCase());

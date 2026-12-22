@@ -21,6 +21,13 @@ jest.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
 }));
 
+jest.mock('../services/offline.service', () => ({
+  offlineService: {
+    cacheTradeDetail: jest.fn().mockResolvedValue(undefined),
+    getCachedTradeDetail: jest.fn().mockResolvedValue(null),
+  },
+}));
+
 jest.mock('../api/trade', () => ({
   tradeApi: {
     listTrades: jest.fn(),
@@ -66,6 +73,7 @@ beforeEach(() => {
       trades: [],
       total: 0,
       currentTrade: null,
+      currentTradeIsCached: false,
       errorView: null,
       lastActionErrorView: null,
     });

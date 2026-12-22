@@ -13,6 +13,8 @@ import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import apiClient from '../api/client';
 import { useAuthStore } from '../stores/authStore';
+import { useLargeTextLayout } from '../hooks/useLargeTextLayout';
+import { checkEvidenceStorage, formatStorageBytes } from '../services/storage.service';
 
 type Props = StackScreenProps<RootStackParamList, 'EvidenceCapture'>;
 
@@ -29,15 +31,15 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
   const { tradeId } = route.params;
   const insets = useSafeAreaInsets();
   const { token } = useAuthStore();
+  const { isLargeText } = useLargeTextLayout();
 
   const [selectedType, setSelectedType] = useState<MediaType>('video');
   const [captured, setCaptured] = useState<CapturedMedia | null>(null);
+  const [storageChecking, setStorageChecking] = useState(false);
   const [uploadState, setUploadState] = useState<UploadState>('idle');
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // In a production build this would call expo-image-picker or expo-camera.
-  // Those packages are not yet installed; this placeholder simulates the capture step.
-  const handleCapture = () => {
+  const openCapturePrompt = () => {
     Alert.alert(
       selectedType === 'video' ? 'Record Video' : 'Take Photo',
       'In a production build this opens the device camera. For now, a placeholder file is used.',
@@ -57,6 +59,48 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
         },
       ]
     );
+  };
+
+  // In a production build this would call expo-image-picker or expo-camera.
+  // Those packages are not yet installed; this placeholder simulates the capture step.
+  // Before opening capture, warn when the device does not have enough free
+  // space for the selected media type.
+  const handleCapture = async () => {
+    if (storageChecking || uploadState === 'uploading' || uploadState === 'captured') {
+      return;
+    }
+
+    setStorageChecking(true);
+    try {
+      const storage = await checkEvidenceStorage(selectedType);
+
+      if (storage.status === 'insufficient') {
+        const freeLabel = formatStorageBytes(storage.freeBytes ?? 0);
+        const requiredLabel = formatStorageBytes(storage.requiredBytes);
+        Alert.alert(
+          'Not enough storage',
+          `${selectedType === 'video' ? 'Video' : 'Photo'} evidence needs at least ${requiredLabel} of free space. This device has ${freeLabel} free. Free up space and try again.`,
+          [{ text: 'OK', style: 'default' }]
+        );
+        return;
+      }
+
+      if (storage.status === 'unknown') {
+        Alert.alert(
+          'Storage check failed',
+          'Amana could not check this device\'s free space. Continue only if you have enough room for the evidence file.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Continue anyway', onPress: openCapturePrompt },
+          ]
+        );
+        return;
+      }
+
+      openCapturePrompt();
+    } finally {
+      setStorageChecking(false);
+    }
   };
 
   const handleUpload = async () => {
@@ -99,7 +143,10 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View
+        testID="evidence-header"
+        style={[styles.header, isLargeText && styles.headerStacked]}
+      >
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
@@ -109,18 +156,24 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
         >
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle} accessibilityRole="header">
+        <Text
+          style={[styles.headerTitle, isLargeText && styles.headerTitleStacked]}
+          accessibilityRole="header"
+        >
           Upload Evidence
         </Text>
-        <View style={{ width: 60 }} />
+        {!isLargeText ? <View style={styles.headerSpacer} /> : null}
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        testID="evidence-scroll"
+        contentContainerStyle={[styles.content, isLargeText && styles.contentLargeText]}
+      >
         <Text style={styles.tradeRef}>Trade: #{tradeId.slice(0, 12)}…</Text>
 
         {/* Success state */}
         {uploadState === 'done' ? (
-          <View style={styles.successCard}>
+          <View style={[styles.successCard, isLargeText && styles.successCardLargeText]}>
             <Text style={styles.successIcon}>✅</Text>
             <Text style={styles.successTitle}>Evidence Uploaded</Text>
             <Text style={styles.successBody}>
@@ -140,11 +193,18 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
             {/* Media type selector */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Evidence Type</Text>
-              <View style={styles.typeRow}>
+              <View
+                testID="evidence-type-row"
+                style={[styles.typeRow, isLargeText && styles.typeRowStacked]}
+              >
                 {(['video', 'photo'] as MediaType[]).map((t) => (
                   <TouchableOpacity
                     key={t}
-                    style={[styles.typeBtn, selectedType === t && styles.typeBtnActive]}
+                    style={[
+                      styles.typeBtn,
+                      isLargeText && styles.typeBtnLargeText,
+                      selectedType === t && styles.typeBtnActive,
+                    ]}
                     onPress={() => { setSelectedType(t); handleReset(); }}
                     accessibilityRole="radio"
                     accessibilityLabel={`${t === 'video' ? 'Video' : 'Photo'} evidence type`}
@@ -184,7 +244,13 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
                     : `Tap to ${selectedType === 'video' ? 'record a video' : 'capture a photo'}`
                 }
                 accessibilityHint={captured ? undefined : 'Opens the device camera'}
-                accessibilityState={{ disabled: uploadState === 'uploading' || uploadState === 'captured' }}
+                accessibilityState={{
+                  disabled:
+                    storageChecking ||
+                    uploadState === 'uploading' ||
+                    uploadState === 'captured',
+                  busy: storageChecking,
+                }}
               >
                 {captured ? (
                   <View style={styles.capturedPreview}>
@@ -200,7 +266,9 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
                       {selectedType === 'video' ? '🎥' : '📷'}
                     </Text>
                     <Text style={styles.captureLabel}>
-                      Tap to {selectedType === 'video' ? 'record' : 'capture'}
+                      {storageChecking
+                        ? 'Checking free space…'
+                        : `Tap to ${selectedType === 'video' ? 'record' : 'capture'}`}
                     </Text>
                   </View>
                 )}
@@ -266,16 +334,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: '#fff',
     borderBottomWidth: 1,
     borderBottomColor: '#e0e8e0',
   },
+  headerStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
   backBtn: { minHeight: 44, minWidth: 60, justifyContent: 'center' },
-  backText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500', width: 60 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a' },
+  backText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500', flexShrink: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a', flex: 1, textAlign: 'center' },
+  headerTitleStacked: { flex: 0, textAlign: 'left' },
+  headerSpacer: { width: 60 },
   content: { padding: 16, gap: 16 },
+  contentLargeText: { padding: 12, gap: 20 },
   tradeRef: { fontSize: 12, color: '#888', fontFamily: 'monospace' },
   section: {
     backgroundColor: '#fff',
@@ -287,11 +363,13 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 1,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1a3a1a' },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1a3a1a', flexShrink: 1 },
   hint: { fontSize: 13, color: '#666', lineHeight: 20 },
   typeRow: { flexDirection: 'row', gap: 12 },
+  typeRowStacked: { flexDirection: 'column' },
   typeBtn: {
     flex: 1,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 2,
     borderColor: '#e0e8e0',
@@ -299,9 +377,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  typeBtnLargeText: {
+    flex: 0,
+    width: '100%',
+    paddingVertical: 12,
+  },
   typeBtnActive: { borderColor: '#2d6a2d', backgroundColor: '#f0f8f0' },
   typeIcon: { fontSize: 28 },
-  typeLabel: { fontSize: 14, fontWeight: '600', color: '#888' },
+  typeLabel: { fontSize: 14, fontWeight: '600', color: '#888', flexShrink: 1, textAlign: 'center' },
   typeLabelActive: { color: '#2d6a2d' },
   captureArea: {
     borderRadius: 12,
@@ -314,13 +397,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#f8faf8',
   },
   captureAreaDone: { borderColor: '#2d6a2d', borderStyle: 'solid', backgroundColor: '#f0f8f0' },
-  capturePlaceholder: { alignItems: 'center', gap: 8 },
+  capturePlaceholder: { alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   captureIcon: { fontSize: 48 },
-  captureLabel: { fontSize: 14, color: '#888' },
-  capturedPreview: { alignItems: 'center', gap: 6, padding: 16 },
+  captureLabel: { fontSize: 14, color: '#888', textAlign: 'center', flexShrink: 1 },
+  capturedPreview: { alignItems: 'center', gap: 6, padding: 16, width: '100%' },
   capturedIcon: { fontSize: 40 },
-  capturedName: { fontSize: 12, color: '#555', fontFamily: 'monospace' },
-  capturedReady: { fontSize: 13, color: '#2d6a2d', fontWeight: '600' },
+  capturedName: { fontSize: 12, color: '#555', fontFamily: 'monospace', textAlign: 'center', width: '100%' },
+  capturedReady: { fontSize: 13, color: '#2d6a2d', fontWeight: '600', textAlign: 'center' },
   retakeBtn: { alignSelf: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 12 },
   retakeBtnText: { color: '#888', fontSize: 13, textAlign: 'center' },
   errorBanner: { backgroundColor: '#FEE2E2', padding: 12, borderRadius: 8 },
@@ -328,12 +411,14 @@ const styles = StyleSheet.create({
   uploadBtn: {
     backgroundColor: '#2563EB',
     borderRadius: 10,
+    minHeight: 44,
     paddingVertical: 16,
+    paddingHorizontal: 12,
     alignItems: 'center',
   },
   btnDisabled: { opacity: 0.6 },
-  uploadBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  uploadingRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  uploadBtnText: { color: '#fff', fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  uploadingRow: { flexDirection: 'row', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' },
   successCard: {
     backgroundColor: '#fff',
     borderRadius: 12,
@@ -345,15 +430,19 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
+  successCardLargeText: { padding: 20 },
+
   successIcon: { fontSize: 56 },
   successTitle: { fontSize: 22, fontWeight: '700', color: '#1a3a1a' },
   successBody: { fontSize: 14, color: '#555', textAlign: 'center', lineHeight: 22 },
   doneBtn: {
     backgroundColor: '#2d6a2d',
     borderRadius: 10,
+    minHeight: 44,
     paddingVertical: 14,
     paddingHorizontal: 32,
     marginTop: 8,
+    maxWidth: '100%',
   },
-  doneBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  doneBtnText: { color: '#fff', fontSize: 15, fontWeight: '600', textAlign: 'center' },
 });

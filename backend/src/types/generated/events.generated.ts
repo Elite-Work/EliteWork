@@ -45,6 +45,7 @@ export enum GeneratedEventType {
   ExtensionPolicyUpdated = "ExtensionPolicyUpdated",
   TradeFrozen = "TradeFrozen",
   TradeUnfrozen = "TradeUnfrozen",
+  SettlementReceipt = "SettlementReceipt",
 }
 
 /**
@@ -89,6 +90,7 @@ export const TOPIC_TO_EVENT_TYPE: Readonly<Record<string, GeneratedEventType>> =
   "EXTPOL": GeneratedEventType.ExtensionPolicyUpdated,
   "TRDFRZ": GeneratedEventType.TradeFrozen,
   "TRDUFZ": GeneratedEventType.TradeUnfrozen,
+  "STLRCP": GeneratedEventType.SettlementReceipt,
 };
 
 /** Full topic tuple each event is published under. */
@@ -128,6 +130,7 @@ export const EVENT_TOPICS: Readonly<Record<GeneratedEventType, readonly string[]
   [GeneratedEventType.ExtensionPolicyUpdated]: ["EXTPOL"],
   [GeneratedEventType.TradeFrozen]: ["TRDFRZ"],
   [GeneratedEventType.TradeUnfrozen]: ["TRDUFZ"],
+  [GeneratedEventType.SettlementReceipt]: ["STLRCP"],
 };
 
 /** Field names of each event, in declaration order. */
@@ -167,6 +170,7 @@ export const EVENT_FIELDS: Readonly<Record<GeneratedEventType, readonly string[]
   [GeneratedEventType.ExtensionPolicyUpdated]: ["max_extensions", "max_total_extension_secs", "schema_version"],
   [GeneratedEventType.TradeFrozen]: ["trade_id", "admin", "timestamp", "schema_version"],
   [GeneratedEventType.TradeUnfrozen]: ["trade_id", "admin", "timestamp", "schema_version"],
+  [GeneratedEventType.SettlementReceipt]: ["receipt_id", "trade_id", "status", "timestamp", "schema_version"],
 };
 
 /** Payload of the `amana/initialized` event. */
@@ -441,6 +445,15 @@ export interface TradeUnfrozenPayload {
   schema_version: number;
 }
 
+/** Payload of the `STLRCP` event. */
+export interface SettlementReceiptPayload {
+  receipt_id: bigint;
+  trade_id: bigint;
+  status: "Created" | "Funded" | "Delivered" | "Completed" | "Disputed" | "Cancelled";
+  timestamp: bigint;
+  schema_version: number;
+}
+
 /** Payload type for a given event type. */
 export interface EventPayloadMap {
   [GeneratedEventType.Initialized]: InitializedPayload;
@@ -478,6 +491,7 @@ export interface EventPayloadMap {
   [GeneratedEventType.ExtensionPolicyUpdated]: ExtensionPolicyUpdatedPayload;
   [GeneratedEventType.TradeFrozen]: TradeFrozenPayload;
   [GeneratedEventType.TradeUnfrozen]: TradeUnfrozenPayload;
+  [GeneratedEventType.SettlementReceipt]: SettlementReceiptPayload;
 }
 
 /** Events that move a trade's status, and where they move it to. */

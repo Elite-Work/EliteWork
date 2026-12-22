@@ -3,8 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api, PilotRegisterResponse } from "@/lib/api";
+import { useAuth } from "@/hooks/useAuth";
+import { CooperativeMemberManagement } from "@/components/cooperative/CooperativeMemberManagement";
 
 export default function CooperativePage() {
+  const { token, isAuthenticated } = useAuth();
   const [formData, setFormData] = useState({
     name: "",
     adminWallet: "",
@@ -66,8 +69,8 @@ export default function CooperativePage() {
       }
 
       setRegisteredRecord(record);
-    } catch (err: any) {
-      setError(err?.message || "An unexpected error occurred during pilot registration.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "An unexpected error occurred during pilot registration.");
     } finally {
       setIsSubmitting(false);
     }
@@ -289,6 +292,7 @@ export default function CooperativePage() {
             </form>
           </div>
         )}
+        <CooperativeMemberManagement token={token} isAuthenticated={isAuthenticated} />
       </div>
     </div>
   );

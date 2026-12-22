@@ -392,3 +392,16 @@ pub struct TradeUnfrozenEvent {
     pub timestamp: u64,
     pub schema_version: u32,
 }
+
+/// Emitted alongside the terminal lifecycle event when a trade reaches
+/// `Completed` or `Cancelled`. `receipt_id` is unique per terminal outcome and
+/// can be used by accounting systems to reconcile the settlement.
+#[contractevent(topics = ["STLRCP"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettlementReceiptEvent {
+    pub receipt_id: u64,
+    pub trade_id: u64,
+    pub status: TradeStatus,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}

@@ -854,6 +854,35 @@
           "type": "u32"
         }
       ]
+    },
+    {
+      "name": "SettlementReceipt",
+      "rustStruct": "SettlementReceiptEvent",
+      "topics": [
+        "STLRCP"
+      ],
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "u64"
+        },
+        {
+          "name": "trade_id",
+          "type": "u64"
+        },
+        {
+          "name": "status",
+          "type": "TradeStatus"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
     }
   ]
 }

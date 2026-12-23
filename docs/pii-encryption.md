@@ -2,7 +2,7 @@
 
 **Owner:** Backend/Security (`@Ndifreke000`)
 **Status:** Living document — update whenever a new PII-bearing column is added.
-**Related:** `backend/src/services/encryption.service.ts`, `backend/src/services/manifest.service.ts`, `backend/src/lib/piiAudit.ts`, `backend/scripts/verify-pii-encryption.ts`
+**Related:** `backend/src/services/encryption.service.ts`, `backend/src/services/manifest.service.ts`, `backend/src/lib/piiAudit.ts`, `backend/scripts/verify-pii-encryption.ts`, [Participant Data Export, Deletion, and On-Chain Permanence](./participant-data-lifecycle.md)
 
 ---
 

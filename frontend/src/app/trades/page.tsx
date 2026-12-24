@@ -165,11 +165,12 @@ export default function TradesPage() {
     }
   }
 
-  function formatDate(dateString: string) {
+  function formatDate(dateString: string, timezone: string = DEFAULT_TIMEZONE) {
     return new Date(dateString).toLocaleDateString("en-US", {
       month: "short",
       day: "numeric",
       year: "numeric",
+      timeZone: timezone,
     });
   }
 

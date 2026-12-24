@@ -67,6 +67,7 @@ jobs:
             frontend:
               - 'frontend/**'
               - 'frontend/pnpm-lock.yaml'
+              - 'scripts/check-frontend-forms-a11y.mjs'
             frontend_visual:
               - 'frontend/src/**'
               - 'frontend/public/**'
@@ -100,6 +101,8 @@ jobs:
               - 'contracts/**'
               - 'schemas/events/**'
               - 'scripts/check-contract-abi-drift.mjs'
+              - 'scripts/check-contract-test-coverage.mjs'
+              - 'scripts/contract-test-summary.mjs'
               - 'scripts/codegen-events.mjs'
               - 'scripts/check-contract-deployment-safety.sh'
               - 'scripts/check-storage-layout-gate.sh'
@@ -243,6 +246,10 @@ jobs:
               process.exit(1);
             }
           "
+
+      - name: Verify key frontend forms a11y coverage
+        if: needs.changes.outputs.frontend == 'true'
+        run: node ../scripts/check-frontend-forms-a11y.mjs
 
       - name: A11y axe audit (blocking)
         if: needs.changes.outputs.frontend == 'true'
@@ -443,6 +450,10 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost:5432/test
         run: pnpm exec prisma migrate deploy
 
+      - name: Validate migration compatibility
+        if: needs.changes.outputs.backend == 'true'
+        run: node ../scripts/check-migration-compat.mjs
+
       - name: Build
         if: needs.changes.outputs.backend_code == 'true'
         run: pnpm build
@@ -519,6 +530,10 @@ jobs:
           NODE_ENV: test
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
         run: pnpm jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatterns='openapi\.(drift|docs)\.test' --verbose
+
+      - name: Detect breaking OpenAPI changes
+        if: needs.changes.outputs.backend_code == 'true'
+        run: node ../scripts/check-openapi-breaking-changes.mjs
 
       - name: Upload coverage report
         if: needs.changes.outputs.backend_code == 'true'
@@ -969,7 +984,9 @@ jobs:
       # carries the inline #[cfg(test)] modules disappeared.
       - name: Verify contract test coverage
         if: needs.changes.outputs.contracts == 'true'
-        run: node ../../scripts/check-contract-test-coverage.mjs
+        run: |
+          mkdir -p ../../reports/contracts
+          node ../../scripts/check-contract-test-coverage.mjs --json ../../reports/contracts/coverage.json
 
       # Fails if the contract drops a function the backend's frozen ABI
       # snapshot depends on, or changes one of its return types.
@@ -988,7 +1005,32 @@ jobs:
       # integration suite in tests/*.rs.
       - name: Test (unit modules + integration suites)
         if: needs.changes.outputs.contracts == 'true'
-        run: cargo test --locked
+        run: |
+          set -o pipefail
+          mkdir -p ../../reports/contracts
+          cargo test --locked 2>&1 | tee ../../reports/contracts/cargo-test.log
+
+      # Issue #829 — publish deterministic contract test & coverage results
+      # directly to the pull request / workflow step summary (and artifact).
+      - name: Report contract test & coverage summary
+        if: always() && needs.changes.outputs.contracts == 'true' && hashFiles('reports/contracts/cargo-test.log', 'reports/contracts/coverage.json') != ''
+        run: |
+          node ../../scripts/contract-test-summary.mjs \
+            --test-output ../../reports/contracts/cargo-test.log \
+            --coverage-json ../../reports/contracts/coverage.json \
+            --output ../../reports/contracts/summary.json \
+            --markdown ../../reports/contracts/summary.md
+
+      - name: Upload contract test & coverage summary
+        if: always() && needs.changes.outputs.contracts == 'true' && hashFiles('reports/contracts/summary.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-test-summary
+          path: |
+            reports/contracts/summary.json
+            reports/contracts/summary.md
+            reports/contracts/coverage.json
+          retention-days: 14
 
       - name: Snapshots are current
         if: needs.changes.outputs.contracts == 'true'
@@ -1016,6 +1058,10 @@ jobs:
             echo "ERROR: WASM artifact not found at $WASM_FILE"
             exit 1
           fi
+
+      - name: Enforce WASM size budget
+        if: needs.changes.outputs.contracts == 'true'
+        run: node ../../scripts/check-wasm-size-budget.mjs --file target/wasm32-unknown-unknown/release/amana_escrow.wasm
 
       - name: Skip note (no contract changes)
         if: needs.changes.outputs.contracts != 'true'

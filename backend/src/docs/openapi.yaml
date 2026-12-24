@@ -60,6 +60,7 @@ tags:
   - name: Treasury
   - name: Goals
   - name: Stellar
+  - name: Cooperatives
 components:
   securitySchemes:
     bearerAuth:
@@ -233,6 +234,96 @@ components:
         pattern: "^[a-zA-Z0-9._-]+$"
       example: beta
   schemas:
+    CooperativeRole:
+      type: string
+      enum: [MEMBER, ADMIN]
+    CooperativeMember:
+      type: object
+      required: [id, cooperativeId, walletAddress, role, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+        cooperativeId:
+          type: string
+        walletAddress:
+          type: string
+          pattern: "^G[A-Z2-7]{55}$"
+        role:
+          $ref: "#/components/schemas/CooperativeRole"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CooperativeInvitation:
+      type: object
+      required: [id, cooperativeId, walletAddress, role, status, invitedBy, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+        cooperativeId:
+          type: string
+        walletAddress:
+          type: string
+          pattern: "^G[A-Z2-7]{55}$"
+        role:
+          $ref: "#/components/schemas/CooperativeRole"
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REVOKED]
+        invitedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CooperativeManagement:
+      type: object
+      required: [id, name, members, invitations]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/CooperativeMember"
+        invitations:
+          type: array
+          description: Pending invitations only.
+          items:
+            $ref: "#/components/schemas/CooperativeInvitation"
+    MyCooperativeInvitation:
+      allOf:
+        - $ref: "#/components/schemas/CooperativeInvitation"
+        - type: object
+          required: [cooperative]
+          properties:
+            cooperative:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+    CooperativeInvitationRequest:
+      type: object
+      required: [walletAddress, role]
+      properties:
+        walletAddress:
+          type: string
+          pattern: "^G[A-Z2-7]{55}$"
+        role:
+          $ref: "#/components/schemas/CooperativeRole"
+    CooperativeRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role:
+          $ref: "#/components/schemas/CooperativeRole"
     ErrorEnvelope:
       type: object
       properties:
@@ -1163,6 +1254,184 @@ components:
               - $ref: "#/components/schemas/ErrorEnvelope"
               - $ref: "#/components/schemas/AppErrorResponse"
 paths:
+  /api/cooperatives/mine:
+    get:
+      tags: [Cooperatives]
+      summary: List cooperatives administered by the authenticated wallet
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Cooperatives the caller can administer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, region]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        region: { type: string }
+        "401":
+          description: Authentication required.
+  /api/cooperatives/invitations/mine:
+    get:
+      tags: [Cooperatives]
+      summary: List pending invitations for the authenticated wallet
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Pending invitations addressed to the caller's wallet.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MyCooperativeInvitation"
+        "401":
+          description: Authentication required.
+  /api/cooperatives/{id}/management:
+    get:
+      tags: [Cooperatives]
+      summary: Get cooperative members and pending invitations
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "200":
+          description: Cooperative management roster.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CooperativeManagement"
+        "401":
+          description: Authentication required.
+        "403":
+          description: Caller is not an administrator of this cooperative.
+        "404":
+          description: Cooperative does not exist.
+  /api/cooperatives/{id}/invitations:
+    post:
+      tags: [Cooperatives]
+      summary: Invite a Stellar wallet to a cooperative
+      description: Creates a durable pending invitation. Existing members or duplicate pending invitations return 409.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CooperativeInvitationRequest"
+      responses:
+        "201":
+          description: Invitation created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CooperativeInvitation"
+        "400":
+          description: Invalid wallet address or role.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Caller is not an administrator of this cooperative.
+        "404":
+          description: Cooperative does not exist.
+        "409":
+          description: Wallet is already a member or has a pending invitation.
+  /api/cooperatives/{id}/invitations/{invitationId}/accept:
+    post:
+      tags: [Cooperatives]
+      summary: Accept a pending cooperative wallet invitation
+      description: Only the invited Stellar wallet can accept. Acceptance creates the stored membership with the invited role.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: invitationId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Invitation accepted and membership created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CooperativeInvitation"
+        "401":
+          description: Authentication required.
+        "403":
+          description: Invitation is addressed to another wallet.
+        "404":
+          description: Invitation does not exist in this cooperative.
+        "409":
+          description: Invitation is no longer pending or membership already exists.
+  /api/cooperatives/{id}/members/{walletAddress}:
+    patch:
+      tags: [Cooperatives]
+      summary: Change a cooperative member's role
+      description: The final cooperative admin cannot be demoted.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: walletAddress
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^G[A-Z2-7]{55}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CooperativeRoleRequest"
+      responses:
+        "200":
+          description: Member role updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CooperativeMember"
+        "400":
+          description: Invalid Stellar wallet address or role.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Caller is not an administrator of this cooperative.
+        "404":
+          description: Cooperative member does not exist.
+        "409":
+          description: The last cooperative admin cannot be demoted.
   /api/admin/dlq:
     get:
       tags: [Admin]
@@ -1246,7 +1515,9 @@ paths:
       tags: [Admin]
       summary: Query administrative audit log events
       description: |-
-        Retrieve admin audit log entries, newest first. Uses opaque
+        Retrieve admin audit log entries, newest first. Each entry includes a
+        `SUCCESS` or `FAILURE` outcome; failed authenticated admin mutations
+        are recorded with a `FAILED_` action prefix. Uses opaque
         cursor-based pagination (`cursor` / `pageInfo.nextCursor`), which
         stays stable under concurrent inserts. The legacy `page`/`limit`
         offset params are still accepted for backward compatibility — the
@@ -1286,6 +1557,26 @@ paths:
                     type: array
                     items:
                       type: object
+                      required: [id, action, actorAddress, outcome, createdAt]
+                      properties:
+                        id:
+                          type: integer
+                        action:
+                          type: string
+                        actorAddress:
+                          type: string
+                        targetReference:
+                          type: string
+                          nullable: true
+                        note:
+                          type: string
+                          nullable: true
+                        outcome:
+                          type: string
+                          enum: [SUCCESS, FAILURE]
+                        createdAt:
+                          type: string
+                          format: date-time
                   pageInfo:
                     type: object
                     properties:
@@ -1893,6 +2184,43 @@ paths:
           $ref: "#/components/responses/UnauthorizedError"
         "500":
           $ref: "#/components/responses/InternalError"
+  /auth/sessions/revoke-all:
+    post:
+      tags: [Auth]
+      summary: Revoke all active sessions for the authenticated wallet
+      description: "Immediately invalidates every JWT issued for the caller by bumping the wallet token generation (credential-compromise response). The caller's current token is invalidated too, so the client must re-authenticate.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INFRA_ERROR`."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: All sessions revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, tokenVersion, revokedAt]
+                properties:
+                  message:
+                    type: string
+                  tokenVersion:
+                    type: integer
+                  revokedAt:
+                    type: string
+                    format: date-time
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "429":
+          description: Rate limit exceeded for session revocation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Revocation storage unavailable; request is rejected fail-closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /wallet/balance:
     get:
       tags: [Wallet]

@@ -86,6 +86,7 @@ describe("Admin Audit Routes", () => {
             actorAddress: adminAddress,
             targetReference: "GDEST",
             note: "OPS-42",
+            outcome: "SUCCESS",
             createdAt: "2026-07-02T00:00:00.000Z",
           },
         ],

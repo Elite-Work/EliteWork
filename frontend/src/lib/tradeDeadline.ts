@@ -20,6 +20,9 @@ export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 /** A deadline within this window (days) counts as "approaching". */
 export const DEADLINE_SOON_WINDOW_DAYS = 7;
 
+/** Default timezone to use when formatting deadlines if none is specified. */
+export const DEFAULT_TIMEZONE = "UTC";
+
 /** Statuses for which a deadline is no longer actionable. */
 const TERMINAL_STATUSES = new Set([
   "completed",
@@ -77,6 +80,7 @@ export function isTerminalStatus(status: string | undefined | null): boolean {
  */
 export function resolveDeadline(
   trade: TradeDeadlineLike | null | undefined,
+  timezone: string = DEFAULT_TIMEZONE,
 ): { deadline: Date | null; source: TradeDeadlineSource } {
   if (!trade) return { deadline: null, source: null };
 
@@ -108,11 +112,14 @@ export function resolveDeadline(
  *
  * `daysRemaining` is ceilinged so a deadline under 24h away reports `0`
  * ("due today") rather than `-0`/`1`.
+ *
+ * @param timezone - IANA timezone string (e.g. "America/Lagos", "UTC") to format the deadline in the participant's local time. Defaults to UTC.
  */
 export function getDeadlineInfo(
   trade: TradeDeadlineLike | null | undefined,
   now: number = Date.now(),
   windowDays: number = DEADLINE_SOON_WINDOW_DAYS,
+  timezone: string = DEFAULT_TIMEZONE,
 ): DeadlineInfo {
   const { deadline, source } = resolveDeadline(trade);
   if (!deadline) {
@@ -140,6 +147,7 @@ export function isNearDeadline(
   trade: TradeDeadlineLike | null | undefined,
   now: number = Date.now(),
   windowDays: number = DEADLINE_SOON_WINDOW_DAYS,
+  timezone: string = DEFAULT_TIMEZONE,
 ): boolean {
   if (isTerminalStatus(trade?.status)) return false;
   const { state } = getDeadlineInfo(trade, now, windowDays);
@@ -153,6 +161,7 @@ export function isNearDeadline(
 export function compareByDeadline(
   a: TradeDeadlineLike,
   b: TradeDeadlineLike,
+  timezone: string = DEFAULT_TIMEZONE,
 ): number {
   const aDeadline = resolveDeadline(a).deadline;
   const bDeadline = resolveDeadline(b).deadline;
@@ -163,7 +172,10 @@ export function compareByDeadline(
 }
 
 /** Short human label for a deadline, or null when the deadline is unknown. */
-export function formatDeadlineLabel(info: DeadlineInfo): string | null {
+export function formatDeadlineLabel(
+  info: DeadlineInfo,
+  timezone: string = DEFAULT_TIMEZONE,
+): string | null {
   if (info.state === "unknown") return null;
   switch (info.state) {
     case "overdue":
@@ -177,6 +189,7 @@ export function formatDeadlineLabel(info: DeadlineInfo): string | null {
       return `Due ${info.deadline!.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
+        timeZone: timezone,
       })}`;
   }
 }

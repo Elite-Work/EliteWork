@@ -8,6 +8,7 @@ jest.mock("../../config/env", () => ({
     WEBHOOK_MAX_ATTEMPTS: 3,
     WEBHOOK_RETRY_BASE_MS: 1000,
     WEBHOOK_RETRY_MAX_MS: 30000,
+    WEBHOOK_EGRESS_ALLOWLIST: "subscriber.example.com",
   },
 }));
 
@@ -61,6 +62,7 @@ describe("WebhookService", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.WEBHOOK_EGRESS_ALLOWLIST = "subscriber.example.com";
     mockFetch = jest.fn();
     global.fetch = mockFetch as unknown as typeof fetch;
     mockSleep = jest.fn().mockResolvedValue(undefined);
@@ -75,6 +77,7 @@ describe("WebhookService", () => {
 
   afterAll(() => {
     global.fetch = originalFetch;
+    delete process.env.WEBHOOK_EGRESS_ALLOWLIST;
   });
 
   it("dispatches once with HMAC signature and does not retry on HTTP 200", async () => {
@@ -95,6 +98,7 @@ describe("WebhookService", () => {
     const [url, init] = mockFetch.mock.calls[0];
     expect(url).toBe("https://subscriber.example.com/hook");
     expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("manual");
     const expectedSig = crypto
       .createHmac("sha256", "hashed-secret")
       .update(init.body)
@@ -123,9 +127,9 @@ describe("WebhookService", () => {
     expect(mockFetch).toHaveBeenCalledTimes(3);
     expect(mockSleep).toHaveBeenCalledTimes(2);
     // Attempt 1: capped=1000, half=500, 500 + 0.2*500 = 600
-    expect(mockSleep).toHaveBeenNthCalledWith(1, 600);
-    // Attempt 2: capped=2000, half=1000, 1000 + 0.8*1000 = 1800
-    expect(mockSleep).toHaveBeenNthCalledWith(2, 1800);
+    expect(mockSleep).toHaveBeenNthCalledWith(1, 800);
+    // Attempt 2: capped=2000, min=1500, 1500 + 0.8*500 = 1900
+    expect(mockSleep).toHaveBeenNthCalledWith(2, 1900);
     expect(mockLogger.error).not.toHaveBeenCalled();
   });
 
@@ -146,7 +150,7 @@ describe("WebhookService", () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockSleep).toHaveBeenCalledTimes(1);
-    expect(mockSleep).toHaveBeenCalledWith(750);
+    expect(mockSleep).toHaveBeenCalledWith(875);
   });
 
   it("stops retrying after configurable maxAttempts on persistent 5xx and logs an error", async () => {
@@ -169,7 +173,7 @@ describe("WebhookService", () => {
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.objectContaining({
         tradeId: "trade-fail",
-        attempts: 5,
+        attemptsExhausted: 5,
       }),
       "Webhook delivery failed after retries",
     );
@@ -189,7 +193,10 @@ describe("WebhookService", () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockSleep).not.toHaveBeenCalled();
-    expect(mockLogger.error).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 400, retryable: false }),
+      "Webhook delivery aborted on non-retryable status",
+    );
   });
 
   it("retries on network errors up to maxAttempts with jittered backoff", async () => {
@@ -209,7 +216,7 @@ describe("WebhookService", () => {
     await service.dispatch("trade-net", TradeStatus.DELIVERED);
 
     expect(mockFetch).toHaveBeenCalledTimes(3);
-    expect(mockSleep.mock.calls.map(([ms]) => ms)).toEqual([100, 200]);
+    expect(mockSleep.mock.calls.map(([ms]) => ms)).toEqual([150, 300]);
     expect(mockLogger.error).toHaveBeenCalledTimes(1);
   });
 
@@ -228,5 +235,30 @@ describe("WebhookService", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockSleep).not.toHaveBeenCalled();
     expect(mockLogger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed without fetching when the destination is not allowlisted", async () => {
+    mockFindMany.mockResolvedValue([
+      {
+        id: 9,
+        url: "https://blocked.example.net/hook?token=secret-token-value",
+        secretHash: "hashed-secret",
+      },
+    ]);
+    mockLogger.warn.mockClear();
+
+    const service = new WebhookService({ maxAttempts: 2, sleep: mockSleep });
+    await service.dispatch("trade-blocked", TradeStatus.FUNDED);
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tradeId: "trade-blocked",
+        webhookHost: "blocked.example.net",
+        reason: "not_allowlisted",
+      }),
+      "Webhook delivery blocked by egress policy",
+    );
+    expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain("secret-token-value");
   });
 });

@@ -1,7 +1,9 @@
 # Incident Runbook: Failed Proof-of-Delivery Pinning
 
 Use this when proof-of-delivery (PoD) videos cannot be pinned to IPFS through
-Pinata. Evidence upload failure is normally **P2**. Treat it as P1 if many
+Pinata. For gateway retrieval / streaming failures (`GET /evidence/:cid/stream`),
+which are monitored separately, see
+[ipfs-evidence-retrieval.md](./ipfs-evidence-retrieval.md). Evidence upload failure is normally **P2**. Treat it as P1 if many
 parties are affected while disputes or trade deadlines are close.
 
 **A failed upload is not stored anywhere.** The backend holds the file in memory

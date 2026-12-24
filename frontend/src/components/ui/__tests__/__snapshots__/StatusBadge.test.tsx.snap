@@ -1,0 +1,339 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`StatusBadge matches snapshot for status delivered 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2.5 py-1 text-sm gap-2
+        bg-status-success/10 text-status-success border-status-success/25
+      "
+  >
+    <svg
+      aria-hidden="true"
+      class="lucide lucide-circle-check-big shrink-0"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2"
+      viewBox="0 0 24 24"
+      width="13"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M21.801 10A10 10 0 1 1 17 3.335"
+      />
+      <path
+        d="m9 11 3 3L22 4"
+      />
+    </svg>
+    Delivered
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status delivered without icon 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2 py-0.5 text-xs gap-1.5
+        bg-status-success/10 text-status-success border-status-success/25
+      "
+  >
+    <span
+      class="rounded-full shrink-0 w-1.5 h-1.5 bg-status-success"
+    />
+    Delivered
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status disputed 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2.5 py-1 text-sm gap-2
+        bg-status-danger/10 text-status-danger border-status-danger/25
+      "
+  >
+    <svg
+      aria-hidden="true"
+      class="lucide lucide-triangle-alert shrink-0"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2"
+      viewBox="0 0 24 24"
+      width="13"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"
+      />
+      <path
+        d="M12 9v4"
+      />
+      <path
+        d="M12 17h.01"
+      />
+    </svg>
+    Disputed
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status disputed without icon 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2 py-0.5 text-xs gap-1.5
+        bg-status-danger/10 text-status-danger border-status-danger/25
+      "
+  >
+    <span
+      class="rounded-full shrink-0 w-1.5 h-1.5 bg-status-danger"
+    />
+    Disputed
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status draft 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2.5 py-1 text-sm gap-2
+        bg-status-draft/10 text-status-draft border-status-draft/25
+      "
+  >
+    <svg
+      aria-hidden="true"
+      class="lucide lucide-file-text shrink-0"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2"
+      viewBox="0 0 24 24"
+      width="13"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+      />
+      <path
+        d="M14 2v5a1 1 0 0 0 1 1h5"
+      />
+      <path
+        d="M10 9H8"
+      />
+      <path
+        d="M16 13H8"
+      />
+      <path
+        d="M16 17H8"
+      />
+    </svg>
+    Draft
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status draft without icon 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2 py-0.5 text-xs gap-1.5
+        bg-status-draft/10 text-status-draft border-status-draft/25
+      "
+  >
+    <span
+      class="rounded-full shrink-0 w-1.5 h-1.5 bg-status-draft"
+    />
+    Draft
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status in-transit 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2.5 py-1 text-sm gap-2
+        bg-status-warning/10 text-status-warning border-status-warning/25
+      "
+  >
+    <svg
+      aria-hidden="true"
+      class="lucide lucide-truck shrink-0"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2"
+      viewBox="0 0 24 24"
+      width="13"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"
+      />
+      <path
+        d="M15 18H9"
+      />
+      <path
+        d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"
+      />
+      <circle
+        cx="17"
+        cy="18"
+        r="2"
+      />
+      <circle
+        cx="7"
+        cy="18"
+        r="2"
+      />
+    </svg>
+    In Transit
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status in-transit without icon 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2 py-0.5 text-xs gap-1.5
+        bg-status-warning/10 text-status-warning border-status-warning/25
+      "
+  >
+    <span
+      class="rounded-full shrink-0 w-1.5 h-1.5 bg-status-warning"
+    />
+    In Transit
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status locked 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2.5 py-1 text-sm gap-2
+        bg-status-locked/10 text-status-locked border-status-locked/25
+      "
+  >
+    <svg
+      aria-hidden="true"
+      class="lucide lucide-lock shrink-0"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2"
+      viewBox="0 0 24 24"
+      width="13"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <rect
+        height="11"
+        rx="2"
+        ry="2"
+        width="18"
+        x="3"
+        y="11"
+      />
+      <path
+        d="M7 11V7a5 5 0 0 1 10 0v4"
+      />
+    </svg>
+    Funds Locked
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status locked without icon 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2 py-0.5 text-xs gap-1.5
+        bg-status-locked/10 text-status-locked border-status-locked/25
+      "
+  >
+    <span
+      class="rounded-full shrink-0 w-1.5 h-1.5 bg-status-locked"
+    />
+    Funds Locked
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status pending 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2.5 py-1 text-sm gap-2
+        bg-status-info/10 text-status-info border-status-info/25
+      "
+  >
+    <svg
+      aria-hidden="true"
+      class="lucide lucide-clock shrink-0"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2"
+      viewBox="0 0 24 24"
+      width="13"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <circle
+        cx="12"
+        cy="12"
+        r="10"
+      />
+      <path
+        d="M12 6v6l4 2"
+      />
+    </svg>
+    Pending
+  </span>
+</div>
+`;
+
+exports[`StatusBadge matches snapshot for status pending without icon 1`] = `
+<div>
+  <span
+    class="
+        inline-flex items-center font-semibold rounded-full border
+        px-2 py-0.5 text-xs gap-1.5
+        bg-status-info/10 text-status-info border-status-info/25
+      "
+  >
+    <span
+      class="rounded-full shrink-0 w-1.5 h-1.5 bg-status-info"
+    />
+    Pending
+  </span>
+</div>
+`;

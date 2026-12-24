@@ -72,6 +72,68 @@ enum ChainEventSyncStatus {
   DEAD_LETTER
 }
 
+enum CooperativeRole {
+  MEMBER
+  ADMIN
+}
+
+enum CooperativeInvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+/// Durable cooperative profile used by the pilot registration and member
+/// management workflows.
+model Cooperative {
+  id                String                   @id @db.VarChar(100)
+  name              String                   @db.VarChar(100)
+  adminWallet       String                   @db.VarChar(56)
+  contactEmail      String                   @db.VarChar(254)
+  region            String                   @db.VarChar(100)
+  description       String?                  @db.Text
+  estimatedMembers  Int?
+  trialPeriod       Boolean                  @default(true)
+  trialDays         Int                      @default(90)
+  trialEndsAt       DateTime
+  status            String                   @default("ACTIVE") @db.VarChar(32)
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  members           CooperativeMember[]
+  invitations       CooperativeInvitation[]
+
+  @@index([adminWallet])
+  @@index([status, createdAt])
+}
+
+model CooperativeMember {
+  id              Int             @id @default(autoincrement())
+  cooperativeId   String          @db.VarChar(100)
+  walletAddress   String          @db.VarChar(56)
+  role            CooperativeRole @default(MEMBER)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  cooperative     Cooperative     @relation(fields: [cooperativeId], references: [id], onDelete: Cascade)
+
+  @@unique([cooperativeId, walletAddress])
+  @@index([walletAddress, role])
+}
+
+model CooperativeInvitation {
+  id              Int                        @id @default(autoincrement())
+  cooperativeId   String                     @db.VarChar(100)
+  walletAddress   String                     @db.VarChar(56)
+  role            CooperativeRole            @default(MEMBER)
+  status          CooperativeInvitationStatus @default(PENDING)
+  invitedBy       String                     @db.VarChar(56)
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  cooperative     Cooperative                @relation(fields: [cooperativeId], references: [id], onDelete: Cascade)
+
+  @@unique([cooperativeId, walletAddress, status])
+  @@index([cooperativeId, status, createdAt])
+}
+
 /// User model representing a participant in the Amana platform
 /// - walletAddress: Stellar wallet address (stored as lowercase for consistency)
 /// - displayName: User's display name

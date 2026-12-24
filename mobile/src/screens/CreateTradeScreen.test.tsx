@@ -128,11 +128,17 @@ describe('CreateTradeScreen (#277)', () => {
 
       // Invalid Stellar address keeps Continue disabled.
       fireEvent.changeText(getByTestId('trade-seller-input'), 'GSHORT');
-      expect(getByTestId('trade-continue-button').props.disabled).toBe(true);
+      const continueButton = getByTestId('trade-continue-button');
+      expect(
+        continueButton.props.accessibilityState?.disabled ?? continueButton.props.disabled,
+      ).toBe(true);
 
       // Valid 56-char G... address enables Continue.
       fireEvent.changeText(getByTestId('trade-seller-input'), VALID_SELLER);
-      expect(getByTestId('trade-continue-button').props.disabled).toBe(false);
+      const enabledContinueButton = getByTestId('trade-continue-button');
+      expect(
+        enabledContinueButton.props.accessibilityState?.disabled ?? enabledContinueButton.props.disabled,
+      ).toBe(false);
     });
 
     it('navigates back when header Back is pressed on Step 1', async () => {
@@ -245,7 +251,7 @@ describe('CreateTradeScreen (#277)', () => {
       fireEvent.press(utils.getByText('Review'));
 
       await act(async () => {
-        fireEvent.press(utils.getByText('Create Trade'));
+        fireEvent.press(utils.getByTestId('trade-submit-button'));
       });
 
       expect(mockCreateTrade).toHaveBeenCalledWith({
@@ -280,7 +286,7 @@ describe('CreateTradeScreen (#277)', () => {
       await fillStep1AndContinue(utils);
       fireEvent.press(utils.getByText('Review'));
 
-      fireEvent.press(utils.getByText('Create Trade'));
+      fireEvent.press(utils.getByTestId('trade-submit-button'));
       expect(utils.UNSAFE_getByType(ActivityIndicator)).toBeTruthy();
 
       await act(async () => {
@@ -303,7 +309,7 @@ describe('CreateTradeScreen (#277)', () => {
       fireEvent.press(utils.getByText('Review'));
 
       await act(async () => {
-        fireEvent.press(utils.getByText('Create Trade'));
+        fireEvent.press(utils.getByTestId('trade-submit-button'));
       });
 
       expect(clearTradeDraft).not.toHaveBeenCalled();

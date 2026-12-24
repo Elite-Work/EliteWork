@@ -69,6 +69,7 @@ request logs instead.
 | `PATCH /api/admin/contract/fee` | Build an unsigned fee change transaction | `UPDATE_FEE_BPS` |
 | `POST /api/admin/trades/batch/status` | Change many trade statuses | `TRADE_BATCH_STATUS_UPDATE` |
 | `GET /api/admin/payouts/pending` | List unresolved payouts | Read-only |
+| `GET /api/admin/payouts/rejections` | List rejected settlement attempts | Read-only |
 | `POST /api/admin/payouts/reconcile` | Resolve payouts against the chain | None |
 | `GET /api/admin/streams` | List streams | Read-only |
 | `GET /api/admin/streams/:id` | Read one stream | Read-only |

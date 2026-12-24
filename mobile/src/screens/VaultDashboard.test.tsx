@@ -330,6 +330,9 @@ describe('VaultDashboard', () => {
         resolveRefresh();
         await refreshDone;
       });
+      // The store also finishes its loading state after the refetch resolves.
+      mockStores({ isLoading: false, trades: [makeTrade(1, 'FUNDED', '100.00')] });
+      rerender(<VaultDashboard />);
       expect(UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false);
     });
 

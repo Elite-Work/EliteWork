@@ -46,6 +46,13 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     description:
       "Redis is unreachable, failing auth/settlement paths closed and degrading caching, queues, and rate limiting.",
   },
+  redis_token_revocation_eviction_pressure: {
+    routing: "page",
+    runbookUrl: "docs/runbooks/redis-token-revocation-eviction.md",
+    description:
+      "Redis memory or eviction pressure threatens token-revocation denylist entries (revoked_jti:*).",
+    dedupeWindowMs: 10 * 60_000,
+  },
   cache_unavailable: {
     routing: "ticket",
     runbookUrl: "docs/runbooks/incident-response.md#severity-levels",

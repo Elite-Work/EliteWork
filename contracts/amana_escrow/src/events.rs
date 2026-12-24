@@ -392,3 +392,65 @@ pub struct TradeUnfrozenEvent {
     pub timestamp: u64,
     pub schema_version: u32,
 }
+
+/// Emitted when a guardian pauses the contract (#805).
+///
+/// This is the administrative audit event for the global pause flag: before
+/// it existed `pause()` changed `DataKey::Paused` silently, so indexers and
+/// operators could only infer a pause by polling `is_paused`. Emitted only
+/// on an actual unpaused → paused transition; a redundant `pause()` panics.
+#[contractevent(topics = ["CTRPAU"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractPausedEvent {
+    pub guardian: Address,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
+/// Emitted when a guardian resumes (unpauses) the contract (#805).
+///
+/// The resume counterpart of [`ContractPausedEvent`]. Emitted only on an
+/// actual paused → unpaused transition; a redundant `unpause()` panics.
+#[contractevent(topics = ["CTRRES"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractResumedEvent {
+    pub guardian: Address,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
+/// Emitted alongside the terminal lifecycle event when a trade reaches
+/// `Completed` or `Cancelled`. `receipt_id` is unique per terminal outcome and
+/// can be used by accounting systems to reconcile the settlement.
+#[contractevent(topics = ["STLRCP"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettlementReceiptEvent {
+    pub receipt_id: u64,
+    pub trade_id: u64,
+    pub status: TradeStatus,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
+/// Emitted after an eligible closed trade's operational storage is removed
+/// (#808). Settlement receipts and dispute resolution records are preserved.
+#[contractevent(topics = ["TRDCLN"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TradeCleanedEvent {
+    pub trade_id: u64,
+    pub admin: Address,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}
+
+/// Emitted when a legacy trade's missing optional metadata is backfilled
+/// through `migrate_legacy_trade` (#809).
+#[contractevent(topics = ["TRDMIG"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyTradeMigratedEvent {
+    pub trade_id: u64,
+    pub admin: Address,
+    pub metadata_version: u32,
+    pub timestamp: u64,
+    pub schema_version: u32,
+}

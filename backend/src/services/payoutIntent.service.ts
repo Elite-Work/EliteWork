@@ -2,7 +2,10 @@ import crypto from "crypto";
 import { Prisma, PrismaClient, PayoutIntent, PayoutIntentStatus, PayoutKind } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
 import { appLogger } from "../middleware/logger";
-import { recordPayoutIntentOutcome } from "../lib/metrics";
+import {
+  recordEscrowSettlementConfirmationLatency,
+  recordPayoutIntentOutcome,
+} from "../lib/metrics";
 import {
   SettlementRejectionCode,
   SettlementRejectionService,
@@ -203,15 +206,27 @@ export class PayoutIntentService {
    * submission time.
    */
   async confirm(idempotencyKey: string, txHash?: string): Promise<PayoutIntent> {
+    const confirmedAt = new Date();
     const intent = await this.prisma.payoutIntent.update({
       where: { idempotencyKey },
       data: {
         status: "CONFIRMED",
-        confirmedAt: new Date(),
+        confirmedAt,
         ...(txHash ? { txHash } : {}),
       },
     });
     recordPayoutIntentOutcome(intent.kind, "confirmed");
+    const startedAt =
+      intent.submittedAt instanceof Date
+        ? intent.submittedAt
+        : intent.createdAt instanceof Date
+          ? intent.createdAt
+          : null;
+    if (startedAt) {
+      const endAt = intent.confirmedAt instanceof Date ? intent.confirmedAt : confirmedAt;
+      const latencySeconds = Math.max(0, (endAt.getTime() - startedAt.getTime()) / 1000);
+      recordEscrowSettlementConfirmationLatency?.(intent.kind, "confirmed", latencySeconds);
+    }
     return intent;
   }
 
@@ -236,6 +251,13 @@ export class PayoutIntentService {
       data: { status: "FAILED", lastError: reason.slice(0, 2000) },
     });
     recordPayoutIntentOutcome(intent.kind, "failed");
+    if (intent.submittedAt instanceof Date) {
+      const latencySeconds = Math.max(
+        0,
+        (Date.now() - intent.submittedAt.getTime()) / 1000,
+      );
+      recordEscrowSettlementConfirmationLatency?.(intent.kind, "failed", latencySeconds);
+    }
     await this.rejections.record({
       tradeId: intent.tradeId,
       kind: intent.kind,

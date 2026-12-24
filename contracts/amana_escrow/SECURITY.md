@@ -35,11 +35,24 @@ Caller-supplied data is treated as untrusted and bounded at the entry point:
 
 The persistent layout is versioned to keep future upgrades forward-compatible:
 
-- `CURRENT_SCHEMA_VERSION` (currently `1`) is written under
+- `CURRENT_SCHEMA_VERSION` (currently `2`) is written under
   `DataKey::SchemaVersion` at `initialize()` and read via `get_schema_version()`.
 - Instances deployed before schema versioning existed have no stored marker and
   report version `1` (the original layout), so an upgrade can branch on
   `get_schema_version()` to decide whether a migration is required.
+- Per-trade optional metadata carries `DataKey::TradeMetadataVersion(trade_id)`.
+  Legacy trades without the marker report version `0`. `migrate_legacy_trade`
+  (admin only) backfills missing `TradeTerms` and `ReleaseSequence` entries,
+  never overwrites existing entries, refuses a second migration, and rejects
+  instances whose schema version is newer than this build.
+- Closed-trade storage cleanup is admin only and allowed only when the trade is
+  terminal, has a settlement receipt, is not frozen, and has no pending timelock
+  operation. Cleanup keeps settlement and dispute audit records.
+- Dispute resolution persists a `DisputeResolutionRecord` with mediator
+  assignment snapshots, so later registry or weight changes cannot rewrite who
+  decided a trade.
+- Token transfers during settlement use `try_transfer` and abort with
+  `"Token transfer failed"` on any unsuccessful result before state changes.
 - `DataKey::SchemaVersion` is appended as the last enum variant; because Soroban
   keys variants by name, adding it does not change the XDR encoding of any
   pre-existing variant.

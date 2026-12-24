@@ -6,8 +6,8 @@
  * what the decoder dispatches on, using the generated schema as the reference.
  */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import { decodeContractEvent } from "../lib/eventDecoder";
@@ -23,7 +23,25 @@ import {
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const SCHEMA_PATH = resolve(REPO_ROOT, "schemas/events/amana_escrow.events.json");
-const CONTRACT_SRC = resolve(REPO_ROOT, "contracts/amana_escrow/src/lib.rs");
+const CONTRACT_SRC_DIR = resolve(REPO_ROOT, "contracts/amana_escrow/src");
+
+/**
+ * Event structs live in `events.rs` (and other modules), not only `lib.rs`,
+ * so scan the whole source tree — mirroring `scripts/codegen-events.mjs` —
+ * or the topic assertions below fail for every event declared outside it.
+ */
+function loadContractSource(dir: string): string {
+  return readdirSync(dir)
+    .sort()
+    .map((entry) => {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) {
+        return loadContractSource(path);
+      }
+      return entry.endsWith(".rs") ? readFileSync(path, "utf8") : "";
+    })
+    .join("\n");
+}
 
 interface SchemaFile {
   schemaVersion: number;
@@ -37,7 +55,7 @@ interface SchemaFile {
 }
 
 const schema: SchemaFile = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
-const contractSource = readFileSync(CONTRACT_SRC, "utf8");
+const contractSource = loadContractSource(CONTRACT_SRC_DIR);
 
 /** Builds the RPC-shaped event a contract emission would produce. */
 function emittedEvent(topics: string[], data: Record<string, unknown>) {

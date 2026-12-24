@@ -119,7 +119,7 @@ be the buyer, seller, or an admin/mediator.
       "filename": "delivery-proof.mp4",
       "mimeType": "video/mp4",
       "uploadedBy": "GCBUYER...",
-      "downloadUrl": "https://gateway.pinata.cloud/ipfs/...?signature=...",
+      "downloadUrl": "https://gateway.pinata.cloud/ipfs/...?expires=...&signature=...&participant=gbuyer...",
       "expiresAt": "2026-07-06T12:00:00.000Z",
       "createdAt": "2026-07-05T10:30:00.000Z"
     },
@@ -149,6 +149,16 @@ be the buyer, seller, or an admin/mediator.
 | `403` | Caller is not a party to the trade or an admin |
 | `404` | Trade not found |
 | `409` | Trade is not disputed and has no dispute record (`TradeNotDisputedError`) |
+
+### Download link security
+
+Evidence download links are signed and bound to the authenticated participant
+that requested them (`participant` is part of the HMAC-signed material). A link
+copied to another wallet does not verify for that wallet. Links have a short
+lifetime (default `IPFS_URL_TTL_SECONDS=300`, hard-capped at 15 minutes) and
+are never issued for retention-expired evidence. The same binding applies to
+the upload response's `ipfsUrl` and to links from `GET /trades/:id/evidence`.
+Logs record only the CID and denial reason, never the signature or link.
 
 ### Retention and redaction
 
@@ -278,3 +288,5 @@ See [errors.md](./errors.md) for:
 | `IPFS_STREAM_IDLE_TIMEOUT_MS` | `30000` | Longest wait for the next chunk mid-stream |
 | `IPFS_UPLOAD_TIMEOUT_MS` | `10000` | Time one upload attempt gets |
 | `IPFS_UPLOAD_TOTAL_TIMEOUT_MS` | `30000` | Time an upload gets including retries |
+| `IPFS_URL_TTL_SECONDS` | `300` | Download link lifetime (capped at 900 seconds) |
+| `IPFS_URL_SIGNING_SECRET` | (JWT_SECRET fallback) | HMAC key for participant-bound evidence links; set in production |

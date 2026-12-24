@@ -1,3 +1,6 @@
+/* global __DEV__ */
+import { resolveStellarConfig } from './stellarConfig';
+
 /**
  * Stellar network configuration used when signing and submitting
  * transactions from the mobile app.

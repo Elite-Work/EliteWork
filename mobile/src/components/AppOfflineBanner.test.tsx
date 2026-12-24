@@ -1,4 +1,3 @@
-import React from 'react';
 import { render } from '@testing-library/react-native';
 import { NetInfoStateType, useNetInfo } from '@react-native-community/netinfo';
 
@@ -8,9 +7,10 @@ jest.mock('@react-native-community/netinfo', () => ({
   NetInfoStateType: { unknown: 'unknown', none: 'none' },
   useNetInfo: jest.fn(),
 }));
-jest.mock('react-native-safe-area-context', () => ({
-  SafeAreaView: require('react-native').View,
-}));
+jest.mock('react-native-safe-area-context', () => {
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return { SafeAreaView: View };
+});
 
 const mockNetInfo = jest.mocked(useNetInfo);
 
@@ -25,7 +25,12 @@ it('shows the banner on the first offline render and removes it on reconnect', (
   rerender(<AppOfflineBanner />);
   expect(getByTestId('offline-banner')).toBeTruthy();
 
-  mockNetInfo.mockReturnValue({ type: NetInfoStateType.unknown, isConnected: true, isInternetReachable: true, details: null });
+  mockNetInfo.mockReturnValue({
+    type: NetInfoStateType.unknown,
+    isConnected: true,
+    isInternetReachable: true,
+    details: null,
+  } as unknown as ReturnType<typeof useNetInfo>);
   rerender(<AppOfflineBanner />);
   expect(queryByTestId('offline-banner')).toBeNull();
 });

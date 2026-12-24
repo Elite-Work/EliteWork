@@ -296,6 +296,7 @@ function Step3Review({
           <Text style={stepStyles.btnSecondaryText}>Back</Text>
         </TouchableOpacity>
         <TouchableOpacity
+          testID="trade-submit-button"
           style={[stepStyles.btn, stepStyles.btnSubmit, submitting && stepStyles.btnDisabled]}
           onPress={onSubmit}
           disabled={submitting}

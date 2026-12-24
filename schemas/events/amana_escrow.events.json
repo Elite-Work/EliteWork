@@ -823,6 +823,10 @@
         {
           "name": "timestamp",
           "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
         }
       ]
     },
@@ -830,7 +834,7 @@
       "name": "TradeUnfrozen",
       "rustStruct": "TradeUnfrozenEvent",
       "topics": [
-        "TRDUNF"
+        "TRDUFZ"
       ],
       "fields": [
         {
@@ -844,6 +848,135 @@
         {
           "name": "timestamp",
           "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "ContractPaused",
+      "rustStruct": "ContractPausedEvent",
+      "topics": [
+        "CTRPAU"
+      ],
+      "fields": [
+        {
+          "name": "guardian",
+          "type": "Address"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "ContractResumed",
+      "rustStruct": "ContractResumedEvent",
+      "topics": [
+        "CTRRES"
+      ],
+      "fields": [
+        {
+          "name": "guardian",
+          "type": "Address"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "SettlementReceipt",
+      "rustStruct": "SettlementReceiptEvent",
+      "topics": [
+        "STLRCP"
+      ],
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "u64"
+        },
+        {
+          "name": "trade_id",
+          "type": "u64"
+        },
+        {
+          "name": "status",
+          "type": "TradeStatus"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "TradeCleaned",
+      "rustStruct": "TradeCleanedEvent",
+      "topics": [
+        "TRDCLN"
+      ],
+      "fields": [
+        {
+          "name": "trade_id",
+          "type": "u64"
+        },
+        {
+          "name": "admin",
+          "type": "Address"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "LegacyTradeMigrated",
+      "rustStruct": "LegacyTradeMigratedEvent",
+      "topics": [
+        "TRDMIG"
+      ],
+      "fields": [
+        {
+          "name": "trade_id",
+          "type": "u64"
+        },
+        {
+          "name": "admin",
+          "type": "Address"
+        },
+        {
+          "name": "metadata_version",
+          "type": "u32"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
         }
       ]
     }

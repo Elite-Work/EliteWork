@@ -9,6 +9,7 @@
  *         Non-admin view has accessible "Go back" button.
  */
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 import AdminStreamsOverviewScreen from './AdminStreamsOverviewScreen';
 import { useAuthStore } from '../stores/authStore';
 import { useAdminActionHistoryStore } from '../stores/adminActionHistoryStore';
@@ -355,7 +356,6 @@ describe('AdminStreamsOverviewScreen', () => {
         status: undefined,
       }),
     );
-    const { Linking } = require('react-native');
     const { findByTestId } = render(
       <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
     );

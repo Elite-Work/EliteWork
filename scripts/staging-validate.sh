@@ -64,7 +64,8 @@ if psql "$DB_URL" -c "SELECT 1" -q >/dev/null 2>&1; then
   echo "  ✓ Connected to staging postgres"
   ((PASS++)) || true
 else
-  echo "  ✗ Cannot connect to staging postgres at: $DB_URL"
+  REDACTED_DB_URL=$(printf '%s' "$DB_URL" | sed -E 's#(://[^:/@]+):[^@]+@#\1:***@#' )
+  echo "  ✗ Cannot connect to staging postgres at: $REDACTED_DB_URL"
   ((FAIL++)) || true
 fi
 

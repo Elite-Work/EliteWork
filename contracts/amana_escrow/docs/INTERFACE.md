@@ -33,6 +33,9 @@ open a PR to fix this file.
 - **Deadline boundary.** Deadlines are inclusive against ledger time: at
   `now == expires_at` the trade is expired. `create_trade` rejects that deadline,
   `extend_deadline` rejects it, and `claim_expiry_refund` accepts it.
+- **Token transfers.** Settlement transfers use `try_transfer` and reject any
+  unsuccessful result with `"Token transfer failed"` before trade state is
+  updated.
 - **Pause.** When a guardian has paused the contract, the entrypoints marked
   **⏸ pausable** panic with `"contract is paused"`. No other entrypoint
   checks the pause flag.
@@ -284,6 +287,11 @@ This is the single-mediator path.
   4. The buyer is refunded the rest.
   5. The fee is taken from the seller's gross share only, and is accrued
      in the contract.
+- **Effect:** Persists a `DisputeResolutionRecord` under
+  `DataKey::DisputeResolution(trade_id)`. It snapshots the deciding mediator,
+  their weight at resolution time, and the full mediator assignment list. Later
+  weight changes or mediator removal do not change the stored record. Read it
+  with `get_dispute_resolution`.
 - **Event:** `[DISRES]`.
 
 ### `cast_dispute_vote(trade_id, mediator, seller_gets_bps, rationale_hash)`
@@ -302,6 +310,8 @@ This is the quorum path for high-value trades.
   trade settles immediately with the same payout as `resolve_dispute`.
   The trade then moves from `Disputed` to `Completed`.
 - **Events:** `[DVOTE]`. On settlement, also `[DISRES]` and `[DQURES]`.
+- **Resolution record:** On settlement, `get_dispute_resolution` returns the
+  winning outcome and a snapshot of every vote's mediator and weight at vote time.
 
 ### `resolve_dispute_by_fallback(trade_id, caller)`
 
@@ -315,6 +325,8 @@ This is the quorum path for high-value trades.
 - **Transition:** `Disputed` to `Completed`, using the outcome with the most
   weight. Ties go to the lowest `seller_gets_bps`, which favours the buyer.
 - **Events:** `[DISRES]` and `[DQURES]`.
+- **Resolution record:** On settlement, `get_dispute_resolution` returns the
+  winning outcome and a snapshot of every voter's mediator and weight.
 
 ### `submit_evidence(trade_id, caller, ipfs_hash, description_hash)`
 
@@ -366,6 +378,8 @@ trade status.
 | `allow_asset` | `asset: Address, decimals: u32` | `decimals ≤ 18`. Allowlist bookkeeping only. `create_trade` always uses the `cngn_contract` from `initialize`. | none |
 | `disallow_asset` | `asset: Address` | Removes the asset from the allowlist. | none |
 | `set_clawback_enabled` | `enabled: bool` | Feature switch for `admin_clawback`. Treated as enabled when unset. | none |
+| `cleanup_closed_trade` | `trade_id: u64` | Removes operational storage for an eligible closed trade. Requires a terminal trade, an issued settlement receipt, not frozen, and no pending timelock operation for that trade. Preserves settlement receipt, dispute data, resolution record, votes, and clawback total. Panics when ineligible. | `[TRDCLN]` |
+| `migrate_legacy_trade` | `trade_id: u64` | Backfills missing `TradeTerms` and `ReleaseSequence` metadata for a legacy trade and sets its metadata version. Rejects unknown trades, already-migrated trades, and instances whose schema version is newer than this build. Never overwrites existing optional entries. Returns `true` on success. | `[TRDMIG]` |
 
 ---
 
@@ -432,9 +446,31 @@ of the call. This covers release, dispute resolution (including quorum and
 fallback), cancellation, refund, expiry refund, and full clawback. Partial
 clawbacks do not issue a receipt because the trade is still active.
 
+## 8. Closed-trade cleanup and legacy migration
+
+`is_trade_cleanup_eligible(trade_id)` (alias `can_cleanup_closed_trade`) is
+true only when the trade exists, is `Completed` or `Cancelled`, has a
+`SettlementReceipt`, is not frozen, and has no pending (unexecuted,
+uncancelled) timelock clawback. `cleanup_closed_trade(trade_id)` is admin-only
+and applies the same checks as hard assertions before removing the trade record,
+history, evidence, video proof, manifest, release sequence, cancel request,
+path-payment intent, extension counters, and trade terms. Settlement and
+dispute audit records are kept.
+
+`migrate_legacy_trade(trade_id)` is admin-only. Legacy trades without the
+metadata version marker report `get_trade_metadata_version = 0` and
+`needs_legacy_migration = true`. Migration fills missing optional metadata
+(`TradeTerms` from the trade's bound token plus live fee and treasury, and a
+default `ReleaseSequence`), then records `CURRENT_TRADE_METADATA_VERSION`.
+Missing optional entries are backfilled; existing entries are never overwritten.
+A second migration is rejected. Optional per-trade metadata is versioned with
+`CURRENT_TRADE_METADATA_VERSION` (currently `1`); the instance schema version is
+`CURRENT_SCHEMA_VERSION` (currently `2`), while pre-versioning instances with
+no marker still report `1`.
+
 ---
 
-## 8. Read-only views
+## 9. Read-only views
 
 None of these need auth, and none of them change state.
 
@@ -446,6 +482,7 @@ None of these need auth, and none of them change state.
 | `get_extension_status` | `trade_id` | `ExtensionStatus`: the remaining extension budget and `is_final_extension`/`is_exhausted` flags. |
 | `get_extension_policy` | none | `ExtensionPolicy`: the configured policy or the defaults. |
 | `get_dispute_record` | `trade_id` | `Option<DisputeRecord>` |
+| `get_dispute_resolution` | `trade_id` | `Option<DisputeResolutionRecord>`: winning split, payouts, and mediator assignment snapshots. Kept after cleanup. |
 | `get_dispute_votes` | `trade_id` | `Vec<MediatorVote>`. Kept after resolution. |
 | `requires_quorum` | `trade_id` | `bool` |
 | `get_quorum_config` | none | `QuorumConfig`: the configured config, or the defaults with quorum disabled. |
@@ -457,6 +494,9 @@ None of these need auth, and none of them change state.
 | `get_clawback_total` | `trade_id` | `i128`: the cumulative amount clawed back. |
 | `get_trade_terms` | `trade_id` | `Option<TradeTerms>`: captured token, `fee_bps`, and treasury. `None` for legacy trades without a snapshot. |
 | `get_trade_fee_bps` | `trade_id` | `u32`: fee rate applied when this trade settles (captured terms, or live fee for legacy trades). |
+| `get_trade_metadata_version` | `trade_id` | `u32`: per-trade optional metadata version. `0` means legacy/unmigrated. |
+| `needs_legacy_migration` | `trade_id` | `bool`: true when an existing trade needs legacy metadata backfill. |
+| `is_trade_cleanup_eligible` | `trade_id` | `bool`: whether `cleanup_closed_trade` is safe for this trade. `can_cleanup_closed_trade` is an alias. |
 | `get_settlement_receipt` | `trade_id` | `Option<SettlementReceipt>`: unique receipt issued for the terminal outcome. |
 | `get_settlement_receipt_id` | `trade_id` | `Option<u64>`: receipt identifier for a terminal trade. `get_receipt_id` is an alias. |
 | `get_claimed_amount` | `trade_id` | `i128`: for a `Completed` trade, `amount − clawback_total`. Otherwise `0`. |
@@ -466,7 +506,7 @@ None of these need auth, and none of them change state.
 | `get_accrued_fees` | none | `i128`: fees that have not been withdrawn. |
 | `get_fee_bps` | none | `u32` |
 | `get_admin` / `get_treasury` / `get_token_contract` / `get_source_token` | none | `Address` |
-| `get_schema_version` | none | `u32`: the storage schema version. Currently `1`. |
+| `get_schema_version` | none | `u32`: the storage schema version. Currently `2`; pre-versioning instances report `1`. |
 | `is_mediator` / `is_guardian` | `address` | `bool` |
 | `is_paused` | none | `bool` |
 | `is_clawback_enabled` | none | `bool` |

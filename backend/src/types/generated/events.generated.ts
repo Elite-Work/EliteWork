@@ -48,6 +48,8 @@ export enum GeneratedEventType {
   ContractPaused = "ContractPaused",
   ContractResumed = "ContractResumed",
   SettlementReceipt = "SettlementReceipt",
+  TradeCleaned = "TradeCleaned",
+  LegacyTradeMigrated = "LegacyTradeMigrated",
 }
 
 /**
@@ -95,6 +97,8 @@ export const TOPIC_TO_EVENT_TYPE: Readonly<Record<string, GeneratedEventType>> =
   "CTRPAU": GeneratedEventType.ContractPaused,
   "CTRRES": GeneratedEventType.ContractResumed,
   "STLRCP": GeneratedEventType.SettlementReceipt,
+  "TRDCLN": GeneratedEventType.TradeCleaned,
+  "TRDMIG": GeneratedEventType.LegacyTradeMigrated,
 };
 
 /** Full topic tuple each event is published under. */
@@ -137,6 +141,8 @@ export const EVENT_TOPICS: Readonly<Record<GeneratedEventType, readonly string[]
   [GeneratedEventType.ContractPaused]: ["CTRPAU"],
   [GeneratedEventType.ContractResumed]: ["CTRRES"],
   [GeneratedEventType.SettlementReceipt]: ["STLRCP"],
+  [GeneratedEventType.TradeCleaned]: ["TRDCLN"],
+  [GeneratedEventType.LegacyTradeMigrated]: ["TRDMIG"],
 };
 
 /** Field names of each event, in declaration order. */
@@ -179,6 +185,8 @@ export const EVENT_FIELDS: Readonly<Record<GeneratedEventType, readonly string[]
   [GeneratedEventType.ContractPaused]: ["guardian", "timestamp", "schema_version"],
   [GeneratedEventType.ContractResumed]: ["guardian", "timestamp", "schema_version"],
   [GeneratedEventType.SettlementReceipt]: ["receipt_id", "trade_id", "status", "timestamp", "schema_version"],
+  [GeneratedEventType.TradeCleaned]: ["trade_id", "admin", "timestamp", "schema_version"],
+  [GeneratedEventType.LegacyTradeMigrated]: ["trade_id", "admin", "metadata_version", "timestamp", "schema_version"],
 };
 
 /** Payload of the `amana/initialized` event. */
@@ -476,6 +484,23 @@ export interface SettlementReceiptPayload {
   schema_version: number;
 }
 
+/** Payload of the `TRDCLN` event. */
+export interface TradeCleanedPayload {
+  trade_id: bigint;
+  admin: string;
+  timestamp: bigint;
+  schema_version: number;
+}
+
+/** Payload of the `TRDMIG` event. */
+export interface LegacyTradeMigratedPayload {
+  trade_id: bigint;
+  admin: string;
+  metadata_version: number;
+  timestamp: bigint;
+  schema_version: number;
+}
+
 /** Payload type for a given event type. */
 export interface EventPayloadMap {
   [GeneratedEventType.Initialized]: InitializedPayload;
@@ -516,6 +541,8 @@ export interface EventPayloadMap {
   [GeneratedEventType.ContractPaused]: ContractPausedPayload;
   [GeneratedEventType.ContractResumed]: ContractResumedPayload;
   [GeneratedEventType.SettlementReceipt]: SettlementReceiptPayload;
+  [GeneratedEventType.TradeCleaned]: TradeCleanedPayload;
+  [GeneratedEventType.LegacyTradeMigrated]: LegacyTradeMigratedPayload;
 }
 
 /** Events that move a trade's status, and where they move it to. */

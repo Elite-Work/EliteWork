@@ -925,6 +925,60 @@
           "type": "u32"
         }
       ]
+    },
+    {
+      "name": "TradeCleaned",
+      "rustStruct": "TradeCleanedEvent",
+      "topics": [
+        "TRDCLN"
+      ],
+      "fields": [
+        {
+          "name": "trade_id",
+          "type": "u64"
+        },
+        {
+          "name": "admin",
+          "type": "Address"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "LegacyTradeMigrated",
+      "rustStruct": "LegacyTradeMigratedEvent",
+      "topics": [
+        "TRDMIG"
+      ],
+      "fields": [
+        {
+          "name": "trade_id",
+          "type": "u64"
+        },
+        {
+          "name": "admin",
+          "type": "Address"
+        },
+        {
+          "name": "metadata_version",
+          "type": "u32"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        }
+      ]
     }
   ]
 }

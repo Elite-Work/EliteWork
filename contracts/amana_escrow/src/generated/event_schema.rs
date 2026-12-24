@@ -49,6 +49,8 @@ pub const EVENT_TOPICS: [(&str, &[&str]); 38] = [
     ("ContractPausedEvent", &["CTRPAU"]),
     ("ContractResumedEvent", &["CTRRES"]),
     ("SettlementReceiptEvent", &["STLRCP"]),
+    ("TradeCleanedEvent", &["TRDCLN"]),
+    ("LegacyTradeMigratedEvent", &["TRDMIG"]),
 ];
 
 /// Field names of every event, in declaration order.
@@ -91,4 +93,6 @@ pub const EVENT_FIELDS: [(&str, &[&str]); 38] = [
     ("ContractPausedEvent", &["guardian", "timestamp", "schema_version"]),
     ("ContractResumedEvent", &["guardian", "timestamp", "schema_version"]),
     ("SettlementReceiptEvent", &["receipt_id", "trade_id", "status", "timestamp", "schema_version"]),
+    ("TradeCleanedEvent", &["trade_id", "admin", "timestamp", "schema_version"]),
+    ("LegacyTradeMigratedEvent", &["trade_id", "admin", "metadata_version", "timestamp", "schema_version"]),
 ];

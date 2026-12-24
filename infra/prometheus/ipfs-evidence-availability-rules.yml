@@ -1,0 +1,105 @@
+# ipfs-evidence-availability-rules.yml
+#
+# Monitors IPFS evidence retrieval availability separately from Pinata pinning
+# so gateway, CDN, or range-stream failures page operators even when uploads
+# and pinning remain healthy.
+#
+# Privacy: series carry only low-cardinality outcome and phase labels and never
+# include CIDs, filenames, trade IDs, or participant identifiers.
+#
+# Runbook: docs/runbooks/ipfs-evidence-retrieval.md
+
+groups:
+  - name: ipfs_evidence_availability_recorded
+    interval: 30s
+    rules:
+      # Evidence retrieval availability over a 5m rolling window (headers + body).
+      - record: ipfs:evidence_retrieval_availability:ratio5m
+        expr: |
+          sum(rate(ipfs_evidence_retrieval_requests_total{outcome="success"}[5m]))
+            / clamp_min(sum(rate(ipfs_evidence_retrieval_requests_total[5m])), 1e-9)
+
+      # P95 evidence gateway retrieval latency in milliseconds over 5m.
+      - record: ipfs:evidence_retrieval_latency_p95:ms5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(ipfs_evidence_retrieval_duration_ms_bucket[5m])) by (le)
+          ) or vector(0)
+
+      # Evidence pinning (upload) availability tracked separately over 5m.
+      - record: ipfs:pinning_availability:ratio5m
+        expr: |
+          sum(rate(ipfs_pinning_requests_total{outcome="success"}[5m]))
+            / clamp_min(sum(rate(ipfs_pinning_requests_total[5m])), 1e-9)
+
+  - name: ipfs_evidence_availability_alerts
+    rules:
+      - alert: IPFSEvidenceRetrievalAvailabilityWarning
+        expr: |
+          sum(rate(ipfs_evidence_retrieval_requests_total[5m])) > 0
+            and ipfs:evidence_retrieval_availability:ratio5m < 0.99
+        for: 5m
+        labels:
+          severity: ticket
+          owner: platform-storage-oncall
+          runbook: docs/runbooks/ipfs-evidence-retrieval.md
+        annotations:
+          summary: "IPFS evidence retrieval availability dropped below 99%"
+          description: >-
+            Evidence gateway retrieval availability is
+            {{ printf "%.2f%%" (mul $value 100) }} (< 99% warning threshold over 5m).
+            Inspect IPFS_GATEWAY_URLS failover health and mid-stream body timeouts.
+
+      - alert: IPFSEvidenceRetrievalAvailabilityCritical
+        expr: |
+          sum(rate(ipfs_evidence_retrieval_requests_total[5m])) > 0
+            and ipfs:evidence_retrieval_availability:ratio5m < 0.95
+        for: 2m
+        labels:
+          severity: page
+          owner: platform-storage-oncall
+          runbook: docs/runbooks/ipfs-evidence-retrieval.md
+        annotations:
+          summary: "Critical IPFS evidence retrieval outage (< 95%)"
+          description: >-
+            Evidence gateway retrieval availability fell to
+            {{ printf "%.2f%%" (mul $value 100) }} (< 95% critical threshold over 5m),
+            blocking dispute mediators and trade parties from streaming proof-of-delivery.
+            Follow docs/runbooks/ipfs-evidence-retrieval.md immediately.
+
+      - alert: IPFSEvidenceRetrievalDegradedWhilePinningHealthy
+        expr: |
+          sum(rate(ipfs_evidence_retrieval_requests_total[5m])) > 0
+            and ipfs:evidence_retrieval_availability:ratio5m < 0.98
+            and (
+              sum(rate(ipfs_pinning_requests_total[5m])) == 0
+              or ipfs:pinning_availability:ratio5m >= 0.99
+            )
+        for: 5m
+        labels:
+          severity: ticket
+          owner: platform-storage-oncall
+          runbook: docs/runbooks/ipfs-evidence-retrieval.md
+        annotations:
+          summary: "IPFS evidence retrieval degraded while pinning remains healthy"
+          description: >-
+            Evidence retrieval availability is {{ printf "%.2f%%" (mul $value 100) }}
+            while pinning availability remains healthy (>= 99%). This isolates the
+            fault to the IPFS gateway/CDN/range-proxy layer rather than Pinata uploads.
+
+      - alert: IPFSPinningAvailabilityWarning
+        expr: |
+          sum(rate(ipfs_pinning_requests_total[5m])) > 0
+            and ipfs:pinning_availability:ratio5m < 0.98
+        for: 5m
+        labels:
+          severity: ticket
+          owner: platform-storage-oncall
+          runbook: docs/runbooks/failed-pod-pinning.md
+        annotations:
+          summary: "IPFS evidence pinning availability dropped below 98%"
+          description: >-
+            Pinata pinning availability is {{ printf "%.2f%%" (mul $value 100) }}
+            (< 98% warning threshold over 5m). Follow
+            docs/runbooks/failed-pod-pinning.md.

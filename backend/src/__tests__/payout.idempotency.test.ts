@@ -11,6 +11,7 @@ import { Prisma, PayoutIntent } from "@prisma/client";
 
 jest.mock("../lib/metrics", () => ({
   recordPayoutIntentOutcome: jest.fn(),
+  recordEscrowSettlementConfirmationLatency: jest.fn(),
 }));
 
 import { recordPayoutIntentOutcome } from "../lib/metrics";

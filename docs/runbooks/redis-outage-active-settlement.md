@@ -3,6 +3,7 @@
 > Severity: P1 (fund-safety review required) | Audience: On-call, SRE, Backend, Admin operators
 > Trigger alerts: `redis_connection_failure`, `cache_unavailable`, `job_missed_heartbeat`
 > Related: `docs/redis-resilience.md`, `docs/runbooks/redis-maintenance.md`,
+> `docs/runbooks/redis-token-revocation-eviction.md`,
 > `docs/runbooks/incident-response.md`, `docs/runbooks/emergency-clawback.md`
 
 ## Goal

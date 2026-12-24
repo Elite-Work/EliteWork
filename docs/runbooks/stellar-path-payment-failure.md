@@ -10,7 +10,33 @@ A path payment failure occurs during either:
 
 ---
 
+## Ownership and Escalation
+
+| Role | Responsibility |
+| :--- | :--- |
+| **Primary Owner** | Payments / Stellar Integration On-Call (`payments-oncall`) |
+| **Secondary Owner** | Backend Reliability Lead |
+| **Escalation** | Incident Commander (see [incident-response.md](./incident-response.md#escalation-matrix)) |
+
+---
+
 ## 1. Symptoms & Alert Triggers
+
+### Prometheus Alerts (`infra/prometheus/path-payment-quote-rules.yml`)
+
+| Alert | Condition | Duration | Routing | Meaning |
+| :--- | :--- | :--- | :--- | :--- |
+| `PathPaymentQuoteSuccessRateWarning` | `path_payment:quote_success_rate:ratio5m < 0.95` | `5m` | `ticket` | Elevated Horizon errors, empty routes, or circuit-breaker trips |
+| `PathPaymentQuoteSuccessRateCritical` | `path_payment:quote_success_rate:ratio5m < 0.85` | `2m` | `page` | Severe quote unavailability blocking multi-asset escrow funding |
+| `PathPaymentSlippageRejectionRateWarning` | `path_payment:slippage_rejection_rate:ratio5m > 0.05` | `5m` | `ticket` | Cached quotes are drifting past `QUOTE_MAX_SLIPPAGE_BPS` |
+| `PathPaymentSlippageRejectionRateCritical` | `path_payment:slippage_rejection_rate:ratio5m > 0.15` | `2m` | `page` | High FX/orderbook volatility causing widespread slippage rejections |
+
+### Privacy and Telemetry Hygiene
+
+- Path-payment quote and slippage metrics (`path_payment_quotes_total`, `path_payment_quote_duration_ms`, `path_payment_slippage_checks_total`, `path_payment_quote_deviation_bps`) carry only bounded `source_asset` symbols (1–12 alphanumeric chars, otherwise `OTHER`) and low-cardinality `outcome` labels.
+- Never attach participant wallet addresses, emails, trade IDs, or issuer keys to metric labels, alert annotations, or triage tickets.
+
+### Log & On-Chain Signals
 
 | Signal | Source | Meaning |
 | :--- | :--- | :--- |

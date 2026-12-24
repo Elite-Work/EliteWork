@@ -79,7 +79,10 @@ describe("cooperative member management API (#779)", () => {
       if (select?.members) return { id: COOP, members: [{ role: CooperativeRole.ADMIN }] };
       return { id: COOP };
     });
-    prisma.cooperativeMember.findUnique.mockResolvedValue(null);
+    prisma.cooperativeMember.findUnique.mockImplementation(async ({ where }: any) => {
+      const wallet = where?.cooperativeId_walletAddress?.walletAddress;
+      return wallet === ADMIN.toLowerCase() ? { role: CooperativeRole.ADMIN } : null;
+    });
     prisma.cooperativeInvitation.findFirst.mockResolvedValue(null);
     prisma.cooperativeInvitation.create.mockImplementation(async ({ data }: any) => ({
       id: 3,
@@ -270,6 +273,37 @@ describe("cooperative member management API (#779)", () => {
       where: { cooperativeId_walletAddress: { cooperativeId: COOP, walletAddress: MEMBER.toLowerCase() } },
       data: { role: CooperativeRole.ADMIN },
     });
+  });
+
+  it("denies invitations and role changes from a non-admin member", async () => {
+    prisma.cooperative.findUnique.mockResolvedValue({
+      id: COOP,
+      members: [{ role: CooperativeRole.MEMBER }],
+    } as any);
+    const memberToken = createToken(MEMBER);
+
+    const invite = await request(app)
+      .post(`/cooperatives/${COOP}/invitations`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ walletAddress: OUTSIDER, role: CooperativeRole.MEMBER });
+    expect(invite.status).toBe(403);
+
+    const roleChange = await request(app)
+      .patch(`/cooperatives/${COOP}/members/${OUTSIDER}`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ role: CooperativeRole.ADMIN });
+    expect(roleChange.status).toBe(403);
+    expect(prisma.cooperativeInvitation.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid role on role change before any write", async () => {
+    const res = await request(app)
+      .patch(`/cooperatives/${COOP}/members/${MEMBER}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ role: "OWNER" });
+
+    expect(res.status).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("does not grant access based on an unregistered client-supplied cooperative id", async () => {

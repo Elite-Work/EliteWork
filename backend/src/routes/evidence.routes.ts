@@ -10,6 +10,7 @@ import {
     EvidenceRetentionExpiredError,
     EvidenceTradeNotFoundError,
     EvidenceScanError,
+    EvidenceValidationError,
 } from "../services/evidence.service";
 import { appLogger } from "../middleware/logger";
 import { validateRequest } from "../middleware/validateRequest";
@@ -113,6 +114,10 @@ export function createEvidenceRouter(
             try {
                 await evidenceService.authorizeEvidenceAccess(cid, callerAddress);
             } catch (err) {
+                if (err instanceof EvidenceValidationError) {
+                    res.status(400).json({ error: err.message });
+                    return;
+                }
                 if (err instanceof EvidenceNotFoundError || err instanceof EvidenceAccessDeniedError) {
                     appLogger.warn({ cid, reason: err.name }, "[EvidenceRoute] Stream access denied");
                     res.status(err.status).json({ error: err.message });

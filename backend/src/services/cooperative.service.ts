@@ -3,8 +3,9 @@ import { CooperativeRole, Prisma, PrismaClient } from "@prisma/client";
 import { StrKey } from "@stellar/stellar-sdk";
 import { AppError, ErrorCode } from "../errors/errorCodes";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
-import { getCooperativeAdminCooperativeIds } from "../lib/cooperativeAccess";
+import { getCooperativeAdminCooperativeIds, isCooperativeAdmin } from "../lib/cooperativeAccess";
 import { prisma as defaultPrisma } from "../lib/db";
+import { appLogger } from "../middleware/logger";
 import { PilotRegisterInput } from "../schemas/cooperative.schemas";
 
 export interface PilotCooperativeRecord {
@@ -30,6 +31,16 @@ function isValidWallet(wallet: string): boolean {
 
 function isPrismaCode(error: unknown, code: string): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
+}
+
+function assertValidCooperativeRole(role: CooperativeRole): void {
+  if (role !== CooperativeRole.MEMBER && role !== CooperativeRole.ADMIN) {
+    throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid cooperative role", 400);
+  }
+}
+
+function forbiddenAdmin(): AppError {
+  return new AppError(ErrorCode.AUTH_ERROR, "Forbidden: cooperative admin access required", 403);
 }
 
 function toPilotRecord(record: {
@@ -161,14 +172,39 @@ export class CooperativeService {
     return cooperative;
   }
 
+  /**
+   * Fail-closed check that `actorAddress` may administer `cooperativeId`.
+   * Durable membership is authoritative; the pilot env allowlist is only a
+   * fallback when the actor has no persisted membership row, matching the
+   * route middleware in cooperative.middleware.ts.
+   */
+  private async assertCooperativeAdmin(cooperativeId: string, actorAddress: string | undefined): Promise<string> {
+    const actor = actorAddress?.trim().toLowerCase();
+    if (!actor) throw forbiddenAdmin();
+    if (getAdminAllowlistLowercase().has(actor)) return actor;
+
+    const membership = await this.prisma.cooperativeMember.findUnique({
+      where: { cooperativeId_walletAddress: { cooperativeId, walletAddress: actor } },
+      select: { role: true },
+    });
+    if (membership) {
+      if (membership.role !== CooperativeRole.ADMIN) throw forbiddenAdmin();
+      return actor;
+    }
+    if (isCooperativeAdmin(cooperativeId, actor)) return actor;
+    throw forbiddenAdmin();
+  }
+
   async inviteMember(cooperativeId: string, invitedBy: string, walletAddress: string, role: CooperativeRole) {
     const wallet = walletAddress.trim().toLowerCase();
     if (!isValidWallet(wallet)) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, "Valid Stellar wallet address is required", 400);
     }
+    assertValidCooperativeRole(role);
     if (!await this.prisma.cooperative.findUnique({ where: { id: cooperativeId }, select: { id: true } })) {
       throw new AppError(ErrorCode.NOT_FOUND, "Cooperative not found", 404);
     }
+    const inviter = await this.assertCooperativeAdmin(cooperativeId, invitedBy);
     if (await this.prisma.cooperativeMember.findUnique({
       where: { cooperativeId_walletAddress: { cooperativeId, walletAddress: wallet } },
     })) {
@@ -180,14 +216,19 @@ export class CooperativeService {
       throw new AppError(ErrorCode.DOMAIN_ERROR, "A pending invitation already exists for this wallet", 409);
     }
     try {
-      return await this.prisma.cooperativeInvitation.create({
+      const invitation = await this.prisma.cooperativeInvitation.create({
         data: {
           cooperativeId,
           walletAddress: wallet,
           role,
-          invitedBy: invitedBy.trim().toLowerCase(),
+          invitedBy: inviter,
         },
       });
+      appLogger.info(
+        { audit: true, eventType: "COOPERATIVE_INVITATION_CREATED", cooperativeId, role },
+        "Cooperative invitation created",
+      );
+      return invitation;
     } catch (error) {
       if (isPrismaCode(error, "P2002")) {
         throw new AppError(ErrorCode.DOMAIN_ERROR, "A pending invitation already exists for this wallet", 409);
@@ -218,6 +259,12 @@ export class CooperativeService {
 
   async acceptInvitation(cooperativeId: string, invitationId: number, walletAddress: string) {
     const wallet = walletAddress.trim().toLowerCase();
+    if (!Number.isInteger(invitationId) || invitationId <= 0) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid cooperative invitation id", 400);
+    }
+    if (!isValidWallet(wallet)) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, "Valid Stellar wallet address is required", 400);
+    }
     try {
       return await this.prisma.$transaction(async (tx) => {
         const invitation = await tx.cooperativeInvitation.findUnique({
@@ -226,12 +273,13 @@ export class CooperativeService {
         if (!invitation || invitation.cooperativeId !== cooperativeId) {
           throw new AppError(ErrorCode.NOT_FOUND, "Cooperative invitation not found", 404);
         }
-        if (invitation.walletAddress !== wallet) {
+        if (invitation.walletAddress.trim().toLowerCase() !== wallet) {
           throw new AppError(ErrorCode.AUTH_ERROR, "This invitation belongs to another wallet", 403);
         }
         if (invitation.status !== "PENDING") {
           throw new AppError(ErrorCode.DOMAIN_ERROR, "Cooperative invitation is no longer pending", 409);
         }
+        assertValidCooperativeRole(invitation.role);
 
         const existingMember = await tx.cooperativeMember.findUnique({
           where: { cooperativeId_walletAddress: { cooperativeId, walletAddress: wallet } },
@@ -256,13 +304,23 @@ export class CooperativeService {
     }
   }
 
-  async changeMemberRole(cooperativeId: string, walletAddress: string, role: CooperativeRole) {
+  async changeMemberRole(
+    cooperativeId: string,
+    walletAddress: string,
+    role: CooperativeRole,
+    actorAddress: string,
+  ) {
     const wallet = walletAddress.trim().toLowerCase();
     if (!isValidWallet(wallet)) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, "Valid Stellar wallet address is required", 400);
     }
+    assertValidCooperativeRole(role);
+    if (!await this.prisma.cooperative.findUnique({ where: { id: cooperativeId }, select: { id: true } })) {
+      throw new AppError(ErrorCode.NOT_FOUND, "Cooperative not found", 404);
+    }
+    await this.assertCooperativeAdmin(cooperativeId, actorAddress);
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      const updated = await this.prisma.$transaction(async (tx) => {
         const member = await tx.cooperativeMember.findUnique({
           where: { cooperativeId_walletAddress: { cooperativeId, walletAddress: wallet } },
         });
@@ -282,6 +340,11 @@ export class CooperativeService {
           data: { role },
         });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      appLogger.info(
+        { audit: true, eventType: "COOPERATIVE_ROLE_CHANGED", cooperativeId, role },
+        "Cooperative member role changed",
+      );
+      return updated;
     } catch (error) {
       if (isPrismaCode(error, "P2034")) {
         throw new AppError(ErrorCode.DOMAIN_ERROR, "Cooperative roles changed concurrently; retry the request", 409);

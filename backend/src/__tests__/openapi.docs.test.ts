@@ -43,6 +43,7 @@ describe("OpenAPI documentation coverage", () => {
     "/auth/challenge": ["post"],
     "/auth/verify": ["post"],
     "/auth/logout": ["post"],
+    "/auth/sessions/revoke-all": ["post"],
     "/wallet/balance": ["get"],
     "/wallet/path-payment-quote": ["get"],
     "/users/me": ["get", "put"],
@@ -83,6 +84,7 @@ describe("OpenAPI documentation coverage", () => {
 
   const protectedOperations = [
     ["/auth/logout", "post"],
+    ["/auth/sessions/revoke-all", "post"],
     ["/wallet/balance", "get"],
     ["/wallet/path-payment-quote", "get"],
     ["/users/me", "get"],

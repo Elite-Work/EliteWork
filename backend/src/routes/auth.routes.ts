@@ -6,6 +6,8 @@ import { authMiddleware } from '../middleware/auth.middleware';
 import { AuthRequest } from '../services/auth.service';
 import { RATE_LIMIT_CONFIG } from '../config/rateLimit';
 import { createIpRateLimiter } from '../lib/rateLimit';
+import { appLogger } from '../middleware/logger';
+import { isAppError } from '../errors/errorCodes';
 
 const authLimiter = createIpRateLimiter(RATE_LIMIT_CONFIG.auth);
 const refreshLimiter = createIpRateLimiter(RATE_LIMIT_CONFIG.authRefresh);
@@ -69,6 +71,33 @@ router.post('/logout', authMiddleware, async (req: AuthRequest, res) => {
     res.json({ message: 'Logged out successfully' });
   } catch (_err: unknown) { // eslint-disable-line @typescript-eslint/no-unused-vars
     res.status(500).json({ error: 'Logout failed' });
+  }
+});
+
+router.post('/sessions/revoke-all', authMiddleware, authLimiter, async (req: AuthRequest, res) => {
+  const walletAddress = req.user?.walletAddress?.trim();
+  if (!walletAddress) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+
+  try {
+    const tokenVersion = await AuthService.revokeAllSessions(walletAddress);
+    appLogger.info(
+      { audit: true, eventType: 'PARTICIPANT_SESSIONS_REVOKED' },
+      'Participant revoked all active sessions',
+    );
+    res.json({
+      message: 'All sessions revoked successfully',
+      tokenVersion,
+      revokedAt: new Date().toISOString(),
+    });
+  } catch (err: unknown) {
+    if (isAppError(err)) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(503).json({ error: 'Session revocation failed' });
   }
 });
 

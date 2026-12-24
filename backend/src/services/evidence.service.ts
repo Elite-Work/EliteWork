@@ -8,6 +8,7 @@ import { getAdminAllowlistLowercase } from "../lib/accessControl";
 import { evaluateEvidenceRetention, hasActiveDispute } from "../lib/evidenceRetention";
 import { env, runtimeEnvValue } from "../config/env";
 import { appLogger } from "../middleware/logger";
+import { isValidIpfsCid } from "../lib/ipfsCid";
 
 export class EvidenceAccessDeniedError extends Error {
     status = 403;
@@ -389,6 +390,9 @@ export class EvidenceService {
      * trades, so one permitted, unexpired record is enough.
      */
     async authorizeEvidenceAccess(cid: string, callerAddress: string): Promise<void> {
+        if (!isValidIpfsCid(cid)) {
+            throw new EvidenceValidationError("Invalid IPFS CID");
+        }
         const records = await this.prisma.tradeEvidence.findMany({
             where: { cid },
             include: { trade: { include: { dispute: true } } },
@@ -590,13 +594,7 @@ export class EvidenceService {
     }
 
     private static isSafeCid(cid: string): boolean {
-        if (!cid || cid.includes("..") || /[/?#@\\%]/.test(cid)) {
-            return false;
-        }
-        return ![...cid].some((ch) => {
-            const code = ch.charCodeAt(0);
-            return code <= 0x20 || code === 0x7f;
-        });
+        return isValidIpfsCid(cid);
     }
 
     private resolveGatewayUrls(cid: string): string[] {

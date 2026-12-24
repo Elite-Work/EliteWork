@@ -44,6 +44,17 @@ pub(crate) const INSTANCE_TTL_EXTEND_TO: u32 = 50_000;
 /// persistent storage and inflate read/write gas for every later access.
 pub const MAX_HASH_LEN: u32 = 256;
 
+/// Maximum number of evidence records stored for a single trade (#804).
+///
+/// Each record's `ipfs_hash` and `description_hash` are already bounded by
+/// [`MAX_HASH_LEN`], but the append-only list itself was unbounded: a party
+/// to a dispute could keep submitting references, growing persistent storage
+/// (and the cost of rewriting the whole vec on every submission) without
+/// limit. Capping the count at 100 bounds a trade's stored evidence metadata
+/// at 100 × 2 × 256 bytes of hash strings plus per-record overhead, and the
+/// cap is checked before the new record is stored.
+pub const MAX_EVIDENCE_RECORDS_PER_TRADE: u32 = 100;
+
 /// Current on-chain persistent storage schema version. Bump this whenever the
 /// persistent layout changes so a future upgrade can branch on
 /// `get_schema_version()` and run the matching migration. See SECURITY.md.
@@ -318,9 +329,16 @@ impl EscrowContract {
         env.storage()
             .instance()
             .set(&DataKey::TimelockConfig, &timelock_config);
-        env.storage().instance().set(&DataKey::NextTimelockId, &0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::NextTimelockId, &0u64);
         Self::bump_instance_ttl(&env);
-        InitializedEvent { admin, fee_bps, timestamp: env.ledger().timestamp() }.publish(&env);
+        InitializedEvent {
+            admin,
+            fee_bps,
+            timestamp: env.ledger().timestamp(),
+        }
+        .publish(&env);
     }
 
     /// Register a single legacy mediator address. Only the admin may call this.
@@ -399,13 +417,35 @@ impl EscrowContract {
         .publish(&env);
     }
 
-    /// Returns `true` if `address` is currently in the approved mediator registry.
-    /// Read-only; callable by anyone.
+    /// Returns `true` if `address` is a currently authorized ("active")
+    /// mediator: present in the per-address registry **or** holding the
+    /// legacy single-mediator slot (for trades/deployments predating the
+    /// registry). Read-only; callable by anyone.
+    ///
+    /// This is the single definition of mediator authorization (#802):
+    /// `require_mediator`, evidence submission, and quorum fallback all
+    /// consult it, so an active legacy mediator is not denied by paths that
+    /// only looked at the registry — and a mediator removed via
+    /// `remove_mediator` (which clears both slots) is denied everywhere.
     pub fn is_mediator(env: Env, address: Address) -> bool {
-        env.storage()
+        Self::is_active_mediator(&env, &address)
+    }
+
+    /// True when `address` is authorized right now, via either registration
+    /// path. No auth required — callers that act must still `require_auth`.
+    fn is_active_mediator(env: &Env, address: &Address) -> bool {
+        if env
+            .storage()
             .persistent()
-            .get::<_, bool>(&DataKey::MediatorRegistry(address))
+            .get::<_, bool>(&DataKey::MediatorRegistry(address.clone()))
             .unwrap_or(false)
+        {
+            return true;
+        }
+        env.storage()
+            .instance()
+            .get::<_, Address>(&DataKey::Mediator)
+            .is_some_and(|legacy| &legacy == address)
     }
 
     // -----------------------------------------------------------------------
@@ -450,33 +490,56 @@ impl EscrowContract {
     }
 
     /// Pauses all state-changing contract operations. Caller must be a guardian.
+    ///
+    /// Emits [`ContractPausedEvent`] so the pause is in the on-chain audit
+    /// trail (#805), not just a silently flipped flag. Pausing an already
+    /// paused contract panics rather than emitting a duplicate audit event
+    /// for a transition that did not happen.
     pub fn pause(env: Env, guardian: Address) {
         guardian.require_auth();
         assert!(
             env.storage()
                 .persistent()
-                .get::<_, bool>(&DataKey::GuardianRegistry(guardian))
+                .get::<_, bool>(&DataKey::GuardianRegistry(guardian.clone()))
                 .unwrap_or(false),
             "caller is not a guardian"
         );
+        assert!(!Self::is_paused(env.clone()), "contract is already paused");
         env.storage().instance().set(&DataKey::Paused, &true);
         Self::bump_instance_ttl(&env);
+        ContractPausedEvent {
+            guardian,
+            timestamp: env.ledger().timestamp(),
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
     }
 
     /// Unpauses the contract. Caller must be a guardian.
     /// A timelock is not enforced here — the admin may also unpause via admin key
     /// to recover from an accidental freeze; the incident runbook covers both paths.
+    ///
+    /// Emits [`ContractResumedEvent`] (#805). Unpausing a contract that is not
+    /// paused panics rather than emitting a resume event for a transition
+    /// that did not happen.
     pub fn unpause(env: Env, guardian: Address) {
         guardian.require_auth();
         assert!(
             env.storage()
                 .persistent()
-                .get::<_, bool>(&DataKey::GuardianRegistry(guardian))
+                .get::<_, bool>(&DataKey::GuardianRegistry(guardian.clone()))
                 .unwrap_or(false),
             "caller is not a guardian"
         );
+        assert!(Self::is_paused(env.clone()), "contract is not paused");
         env.storage().instance().set(&DataKey::Paused, &false);
         Self::bump_instance_ttl(&env);
+        ContractResumedEvent {
+            guardian,
+            timestamp: env.ledger().timestamp(),
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
     }
 
     /// Returns true when the contract is currently paused.
@@ -1249,28 +1312,16 @@ impl EscrowContract {
     // Internal helpers
     // -----------------------------------------------------------------------
 
-    /// Verifies that the caller is an approved mediator (registry OR legacy slot).
+    /// Verifies that the caller is an *active* mediator: it must both
+    /// authorize the invocation and be currently approved (registry OR
+    /// legacy slot, see [`Self::is_active_mediator`]) (#802). Checked at
+    /// resolution/vote time, so a mediator removed after a dispute opened
+    /// cannot resolve it.
     fn require_mediator(env: &Env, mediator: Address) -> Address {
         mediator.require_auth();
-
-        let in_registry = env
-            .storage()
-            .persistent()
-            .get::<_, bool>(&DataKey::MediatorRegistry(mediator.clone()))
-            .unwrap_or(false);
-        if in_registry {
+        if Self::is_active_mediator(env, &mediator) {
             return mediator;
         }
-
-        if let Some(legacy_mediator) = env
-            .storage()
-            .instance()
-            .get::<_, Address>(&DataKey::Mediator)
-            && legacy_mediator == mediator
-        {
-            return mediator;
-        }
-
         panic!("Unauthorized mediator");
     }
 
@@ -1779,7 +1830,11 @@ impl EscrowContract {
 
     /// Cancel a trade or perform an admin clawback.
     ///
-    /// If the trade is in `Created` status, the buyer, seller, or admin can cancel without moving funds.
+    /// If the trade is in `Created` status, the buyer, seller, or admin can cancel without moving escrowed funds.
+    /// Cancelling an unfunded trade also clears its pending state (#803): a
+    /// pending path-payment intent is removed and its pulled source tokens are
+    /// refunded to the buyer, and any freeze / cancel-request / extension
+    /// bookkeeping for the trade is removed.
     /// If the trade is in `Funded` status:
     /// - If called by the `admin`, it acts as an immediate unilateral clawback/refund of escrowed funds to the buyer.
     /// - If called by buyer or seller, both parties must submit cancellation requests before funds are returned to the buyer.
@@ -1850,7 +1905,9 @@ impl EscrowContract {
     /// Allow the buyer to cancel a trade before funds are deposited.
     ///
     /// This is intentionally narrower than `cancel_trade`: only the buyer may
-    /// call it and only while the trade is still `Created`.
+    /// call it and only while the trade is still `Created`. Like
+    /// `cancel_trade` on an unfunded trade, it clears pending path-payment,
+    /// freeze, and related bookkeeping so no stale state remains (#803).
     pub fn cancel_by_buyer(env: Env, trade_id: u64) {
         let key = DataKey::Trade(trade_id);
         let mut trade: Trade = Self::load_trade(&env, &key);
@@ -1861,6 +1918,10 @@ impl EscrowContract {
             "Trade must be in Created status"
         );
 
+        // Clearing pending path-payment / freeze state keeps this unfunded
+        // cancellation from stranding source tokens or stale flags (#803).
+        Self::clear_pending_trade_state(&env, &trade);
+
         trade.status = TradeStatus::Cancelled;
         trade.updated_at = env.ledger().timestamp();
         Self::save_trade(&env, &key, &trade);
@@ -1868,6 +1929,13 @@ impl EscrowContract {
             sequence.cancelled_at = Some(at);
         });
         Self::issue_settlement_receipt(&env, trade_id, TradeStatus::Cancelled);
+        Self::record_trade_event(
+            &env,
+            trade_id,
+            "cancelled",
+            trade.buyer.clone(),
+            "trade cancelled by buyer",
+        );
 
         TradeCancelledByBuyerEvent {
             trade_id,
@@ -2173,7 +2241,65 @@ impl EscrowContract {
             .get(&DataKey::OriginalDeadline(trade_id))
     }
 
+    /// Remove per-trade state that is only meaningful while a trade is live,
+    /// so a cancellation leaves nothing stale behind (#803).
+    ///
+    /// - `PathPaymentIntent`: an unfunded (`Created`) trade may have a pending
+    ///   path-payment intent, whose `source_amount` was already pulled into
+    ///   the contract by `deposit_with_path`. The intent is removed and, for
+    ///   an unfunded trade, the source tokens are refunded to the intent's
+    ///   buyer — otherwise cancelling would strand them in the contract and
+    ///   leave an intent that `finalize_path_payment` could never clear.
+    /// - `FrozenTrade`: a cancelled trade must not keep reporting itself frozen.
+    /// - `CancelRequest`: a half-completed mutual cancellation (one party
+    ///   requested, then the admin cancelled) must not linger.
+    /// - `ExtensionCount` / `OriginalDeadline`: deadline-extension bookkeeping
+    ///   is dead once the trade is terminal.
+    ///
+    /// Audit state is intentionally kept: the trade record, its history, the
+    /// release sequence, and the settlement receipt.
+    ///
+    /// Must be called before `trade.status` is flipped to `Cancelled`, while
+    /// the unfunded check below can still see the pre-cancellation status.
+    fn clear_pending_trade_state(env: &Env, trade: &Trade) {
+        let trade_id = trade.trade_id;
+        if let Some(intent) = env
+            .storage()
+            .persistent()
+            .get::<_, PathPaymentIntent>(&DataKey::PathPaymentIntent(trade_id))
+        {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::PathPaymentIntent(trade_id));
+            if matches!(trade.status, TradeStatus::Created) && intent.source_amount > 0 {
+                let source_token: Address = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::SourceToken)
+                    .expect("SourceToken not configured");
+                token::Client::new(env, &source_token).transfer(
+                    &env.current_contract_address(),
+                    &intent.buyer,
+                    &intent.source_amount,
+                );
+            }
+        }
+        env.storage()
+            .persistent()
+            .remove(&DataKey::FrozenTrade(trade_id));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::CancelRequest(trade_id));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::ExtensionCount(trade_id));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::OriginalDeadline(trade_id));
+    }
+
     fn execute_cancellation(env: &Env, trade: &mut Trade, refund_amount: i128, caller: Address) {
+        Self::clear_pending_trade_state(env, trade);
         if refund_amount > 0 {
             let token_client = token::Client::new(env, &trade.token);
             token_client.transfer(
@@ -2863,7 +2989,7 @@ impl EscrowContract {
         );
 
         let is_party = caller == trade.buyer || caller == trade.seller;
-        let is_mediator = Self::is_mediator(env.clone(), caller.clone());
+        let is_mediator = Self::is_active_mediator(&env, &caller);
         assert!(
             is_party || is_mediator,
             "Only a trade party or an approved mediator may trigger fallback resolution"
@@ -2914,13 +3040,28 @@ impl EscrowContract {
         winning_weight: u32,
         outcome: QuorumOutcome,
     ) {
-        // The winning outcome's first voter stands as the mediator of record on
-        // DisputeResolvedEvent, so existing listeners still see a mediator.
+        // The winning outcome's first *still-active* voter stands as the
+        // mediator of record on DisputeResolvedEvent, so existing listeners
+        // still see a mediator and the audit trail names someone authorized
+        // at resolution time (#802). Votes cast by a mediator who has since
+        // been removed remain in the stored record — they were valid when
+        // cast — so if no winning voter is active any more, the first voter
+        // for the outcome is the fallback attribution rather than stranding
+        // the settlement.
         let mediator_of_record = state
             .votes
             .iter()
-            .find(|vote| vote.seller_gets_bps == seller_gets_bps)
-            .map(|vote| vote.mediator)
+            .find(|vote| {
+                vote.seller_gets_bps == seller_gets_bps
+                    && Self::is_active_mediator(env, &vote.mediator)
+            })
+            .or_else(|| {
+                state
+                    .votes
+                    .iter()
+                    .find(|vote| vote.seller_gets_bps == seller_gets_bps)
+            })
+            .map(|vote| vote.mediator.clone())
             .expect("winning outcome must have at least one vote");
 
         Self::settle_dispute(env, trade_id, seller_gets_bps, mediator_of_record);
@@ -2999,6 +3140,10 @@ impl EscrowContract {
     ///
     /// `ipfs_hash` is typically an IPFS CID pointing to the evidence content.
     /// `description_hash` is an optional IPFS CID or hash describing the evidence.
+    ///
+    /// Both hashes are bounded by [`MAX_HASH_LEN`], and a trade may store at
+    /// most [`MAX_EVIDENCE_RECORDS_PER_TRADE`] records (#804) — the bound is
+    /// checked before the new reference is stored.
     pub fn submit_evidence(
         env: Env,
         trade_id: u64,
@@ -3029,9 +3174,9 @@ impl EscrowContract {
             "Evidence can only be submitted for a Disputed trade"
         );
 
-        // Allow buyer, seller, or any mediator to submit evidence
+        // Allow buyer, seller, or any active mediator to submit evidence
         let is_party = caller == trade.buyer || caller == trade.seller;
-        let is_mediator = Self::is_mediator(env.clone(), caller.clone());
+        let is_mediator = Self::is_active_mediator(&env, &caller);
 
         assert!(
             is_party || is_mediator,
@@ -3045,6 +3190,16 @@ impl EscrowContract {
             .persistent()
             .get(&evidence_key)
             .unwrap_or(Vec::new(&env));
+
+        // Bound the total stored metadata before adding another reference
+        // (#804): the per-record hash lengths are capped above, and this cap
+        // bounds how many such records a trade may accumulate, so the stored
+        // list (rewritten whole on every submission) cannot grow without
+        // limit. Checked before the record is created or stored.
+        assert!(
+            evidence_list.len() < MAX_EVIDENCE_RECORDS_PER_TRADE,
+            "evidence record count exceeds max per trade"
+        );
 
         // Create new evidence record
         let now = env.ledger().timestamp();

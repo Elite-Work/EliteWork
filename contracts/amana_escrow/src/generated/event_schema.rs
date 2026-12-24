@@ -10,7 +10,7 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 ///
 /// Tests assert emitted topics against these constants, so a rename in
 /// the contract that is not reflected in the schema fails the suite.
-pub const EVENT_TOPICS: [(&str, &[&str]); 36] = [
+pub const EVENT_TOPICS: [(&str, &[&str]); 38] = [
     ("InitializedEvent", &["amana", "initialized"]),
     ("TradeCreatedEvent", &["TRDCRT"]),
     ("TradeFundedEvent", &["TRDFND"]),
@@ -46,11 +46,13 @@ pub const EVENT_TOPICS: [(&str, &[&str]); 36] = [
     ("ExtensionPolicyUpdatedEvent", &["EXTPOL"]),
     ("TradeFrozenEvent", &["TRDFRZ"]),
     ("TradeUnfrozenEvent", &["TRDUFZ"]),
+    ("ContractPausedEvent", &["CTRPAU"]),
+    ("ContractResumedEvent", &["CTRRES"]),
     ("SettlementReceiptEvent", &["STLRCP"]),
 ];
 
 /// Field names of every event, in declaration order.
-pub const EVENT_FIELDS: [(&str, &[&str]); 36] = [
+pub const EVENT_FIELDS: [(&str, &[&str]); 38] = [
     ("InitializedEvent", &["admin", "fee_bps", "timestamp"]),
     ("TradeCreatedEvent", &["trade_id", "buyer", "seller", "amount"]),
     ("TradeFundedEvent", &["trade_id", "amount"]),
@@ -86,5 +88,7 @@ pub const EVENT_FIELDS: [(&str, &[&str]); 36] = [
     ("ExtensionPolicyUpdatedEvent", &["max_extensions", "max_total_extension_secs", "schema_version"]),
     ("TradeFrozenEvent", &["trade_id", "admin", "timestamp", "schema_version"]),
     ("TradeUnfrozenEvent", &["trade_id", "admin", "timestamp", "schema_version"]),
+    ("ContractPausedEvent", &["guardian", "timestamp", "schema_version"]),
+    ("ContractResumedEvent", &["guardian", "timestamp", "schema_version"]),
     ("SettlementReceiptEvent", &["receipt_id", "trade_id", "status", "timestamp", "schema_version"]),
 ];

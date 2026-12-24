@@ -45,6 +45,8 @@ export enum GeneratedEventType {
   ExtensionPolicyUpdated = "ExtensionPolicyUpdated",
   TradeFrozen = "TradeFrozen",
   TradeUnfrozen = "TradeUnfrozen",
+  ContractPaused = "ContractPaused",
+  ContractResumed = "ContractResumed",
   SettlementReceipt = "SettlementReceipt",
 }
 
@@ -90,6 +92,8 @@ export const TOPIC_TO_EVENT_TYPE: Readonly<Record<string, GeneratedEventType>> =
   "EXTPOL": GeneratedEventType.ExtensionPolicyUpdated,
   "TRDFRZ": GeneratedEventType.TradeFrozen,
   "TRDUFZ": GeneratedEventType.TradeUnfrozen,
+  "CTRPAU": GeneratedEventType.ContractPaused,
+  "CTRRES": GeneratedEventType.ContractResumed,
   "STLRCP": GeneratedEventType.SettlementReceipt,
 };
 
@@ -130,6 +134,8 @@ export const EVENT_TOPICS: Readonly<Record<GeneratedEventType, readonly string[]
   [GeneratedEventType.ExtensionPolicyUpdated]: ["EXTPOL"],
   [GeneratedEventType.TradeFrozen]: ["TRDFRZ"],
   [GeneratedEventType.TradeUnfrozen]: ["TRDUFZ"],
+  [GeneratedEventType.ContractPaused]: ["CTRPAU"],
+  [GeneratedEventType.ContractResumed]: ["CTRRES"],
   [GeneratedEventType.SettlementReceipt]: ["STLRCP"],
 };
 
@@ -170,6 +176,8 @@ export const EVENT_FIELDS: Readonly<Record<GeneratedEventType, readonly string[]
   [GeneratedEventType.ExtensionPolicyUpdated]: ["max_extensions", "max_total_extension_secs", "schema_version"],
   [GeneratedEventType.TradeFrozen]: ["trade_id", "admin", "timestamp", "schema_version"],
   [GeneratedEventType.TradeUnfrozen]: ["trade_id", "admin", "timestamp", "schema_version"],
+  [GeneratedEventType.ContractPaused]: ["guardian", "timestamp", "schema_version"],
+  [GeneratedEventType.ContractResumed]: ["guardian", "timestamp", "schema_version"],
   [GeneratedEventType.SettlementReceipt]: ["receipt_id", "trade_id", "status", "timestamp", "schema_version"],
 };
 
@@ -445,6 +453,20 @@ export interface TradeUnfrozenPayload {
   schema_version: number;
 }
 
+/** Payload of the `CTRPAU` event. */
+export interface ContractPausedPayload {
+  guardian: string;
+  timestamp: bigint;
+  schema_version: number;
+}
+
+/** Payload of the `CTRRES` event. */
+export interface ContractResumedPayload {
+  guardian: string;
+  timestamp: bigint;
+  schema_version: number;
+}
+
 /** Payload of the `STLRCP` event. */
 export interface SettlementReceiptPayload {
   receipt_id: bigint;
@@ -491,6 +513,8 @@ export interface EventPayloadMap {
   [GeneratedEventType.ExtensionPolicyUpdated]: ExtensionPolicyUpdatedPayload;
   [GeneratedEventType.TradeFrozen]: TradeFrozenPayload;
   [GeneratedEventType.TradeUnfrozen]: TradeUnfrozenPayload;
+  [GeneratedEventType.ContractPaused]: ContractPausedPayload;
+  [GeneratedEventType.ContractResumed]: ContractResumedPayload;
   [GeneratedEventType.SettlementReceipt]: SettlementReceiptPayload;
 }
 

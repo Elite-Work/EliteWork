@@ -60,6 +60,7 @@ Allows users to browse, filter, refresh, and inspect their escrow trades across 
 - **Empty State & CTA (#54):** Displays a dedicated empty state graphic and "Create Trade" CTA when no trades match the selected filter.
 - **Error Banner:** Displays network or API failures via `AdminErrorBanner` with inline retry button and mailto support link (`buildSupportMailto`).
 - **Trade Cards:** Displays trade ID, status badge, USDC amount, buyer/seller truncated addresses, and creation timestamps. Tap navigates to `TradeDetailScreen`.
+- **Cached details:** Fresh trade details are cached in SQLite. If the first load fails and a cached copy exists, `TradeDetailScreen` shows it with a `CachedTradeBanner`. While offline the banner explains saved data is shown; after reconnection it changes to **“Saved trade details need refresh”** with a **Refresh** action that stays until a live fetch succeeds.
 
 ---
 
@@ -102,6 +103,7 @@ Serves as the operational hub for an active trade, allowing buyers to deposit fu
   - `Disputed`: View dispute details, submit additional IPFS evidence.
 - **Timeline & Proof:** Displays tracking steps (Created → Funded → In Transit → Delivered → Completed) with timestamps and transaction hashes.
 - **Copy & Share:** Quick tap-to-copy for trade IDs, transaction hashes, and deep-link sharing.
+- **Cached data banner:** When saved details are shown, an offline notice becomes a **needs refresh** banner after NetInfo reconnects. The dispute initiation modal scrolls and stacks its buttons at large text sizes.
 
 ---
 
@@ -119,7 +121,8 @@ Allows trade participants or logistics drivers to capture photo/video verificati
 
 - **Camera & Library Permissions:** Requests camera and camera-roll permissions with clear explanation prompts.
 - **Preview & Retake:** Displays media preview with options to retake, delete, or confirm upload.
-- **Accessibility (#58):** Includes descriptive accessibility labels, hints, minimum 44px touch targets, and live-region announcements for upload progress and errors.
+- **Accessibility (#58):** Includes descriptive accessibility labels, hints, minimum 44px touch targets, live-region announcements for upload progress and errors, and large-text layouts that stack the header and media selector.
+- **Storage pre-check:** Before capture, checks free space via `expo-file-system`. Video requires at least 100 MB and photo at least 20 MB. Low space blocks capture with a **Not enough storage** alert. A probe failure shows a warning with **Cancel** and **Continue anyway**.
 - **IPFS Upload:** Packages binary evidence with metadata and submits to IPFS via Pinata/backend endpoint, updating the trade record.
 
 ---
@@ -140,6 +143,7 @@ Displays dispute claims, reason hashes, uploaded evidence items, and mediator st
 - **Evidence Vault:** Lists all IPFS-pinned evidence records, photos, and video proof submitted by either party.
 - **Mediator Status:** Displays whether single-mediator or multi-mediator quorum resolution applies and voting status.
 - **Navigation:** Deep-link target for `amanavault://disputes/:id` with auth gating.
+- **Large text:** Content scrolls from the top at a font scale of 1.3 or higher, and the reference/body text wrap without line limits.
 
 ---
 
@@ -174,9 +178,10 @@ Provides aggregated financial metrics across all locked escrow holdings, pending
 | `DisputeDetailScreen` | Error banner on failing to fetch dispute or evidence records. | "No evidence submitted yet" when dispute record has empty evidence array. | Loading spinner while resolving dispute evidence list from backend. |
 | `VaultDashboard` | Warning banner if balance RPC or price oracle fails to respond. | "No active deposits" when user has 0 open escrows. | Pull-to-refresh balance update; currency conversion loader. |
 
-## Uploads, ledger status and push categories (#786–#789)
+## Offline manifest edits (#791)
 
-- `services/chunkedUpload.ts`: resumable chunked upload (resumes from the server-reported offset, retries chunks) that fails with `UploadVerificationError` unless the completed object's size and SHA-256 match the local file.
-- `services/uploadEstimate.ts`: `estimateUpload` / `formatBytes` give the data estimate and compressed estimate (photo ~40%, video ~50%) shown before transfer; files under 512 KB are not offered compression and the 100 MB limit is checked against what will actually be sent.
-- `SignAndSubmitXdr`: "Transaction submitted" (network accepted) is shown separately from the ledger result (`Confirmed on the ledger` / `Failed on the ledger` / waiting) via `waitForLedgerConfirmation` (Soroban RPC `getTransaction`).
-- `services/notificationPrefs.ts`: per-category push toggles over `GET/PUT /notifications/preferences`; only the `push` channel is changed, other channels are preserved.
+`services/manifestSync.ts` three-way merges a locally edited manifest against
+the server copy (using the snapshot the draft started from) before syncing.
+Edits to different fields merge automatically; the same field changed to
+different values on both sides is a conflict and nothing is synced until the
+user picks `local` or `remote` per field (`resolveManifestConflicts`).

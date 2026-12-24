@@ -1,6 +1,7 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import { LINK_PREFIXES, parseDeepLink } from "../constants/links";
 
 const PUSH_TOKEN_KEY = "amana_push_token";
 
@@ -36,15 +37,36 @@ export function notificationDataToUrl(
 ): string | null {
   if (!data) return null;
 
-  if (typeof data.url === "string" && data.url.trim()) return data.url.trim();
-  if (typeof data.path === "string" && data.path.trim()) return data.path.trim();
-  if (typeof data.tradeId === "string" && data.tradeId.trim()) {
-    return `/trades/${encodeURIComponent(data.tradeId.trim())}`;
-  }
-  if (typeof data.disputeId === "string" && data.disputeId.trim()) {
-    return `/disputes/${encodeURIComponent(data.disputeId.trim())}`;
+  const clean = (v: unknown): string | null =>
+    typeof v === "string" && v.trim() ? v.trim() : null;
+
+  const tradeId = clean(data.tradeId);
+  const disputeId = clean(data.disputeId);
+  const tradeUrl = tradeId ? `/trades/${encodeURIComponent(tradeId)}` : null;
+  const disputeUrl = disputeId ? `/disputes/${encodeURIComponent(disputeId)}` : null;
+
+  // A dispute notification usually carries both IDs; it must open the dispute
+  // screen, not the parent trade (#790).
+  const idUrls =
+    data.type === "dispute" ? [disputeUrl, tradeUrl] : [tradeUrl, disputeUrl];
+
+  const candidates = [clean(data.url), clean(data.path), ...idUrls];
+  for (const candidate of candidates) {
+    if (candidate && isTrustedRoutableUrl(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * Only app-scheme / first-party links that resolve to a known screen may be
+ * routed from a push payload; foreign hosts and unknown paths are skipped so
+ * the next candidate (or nothing) is used (#790).
+ */
+function isTrustedRoutableUrl(url: string): boolean {
+  if (url.includes("://") && !LINK_PREFIXES.some((p) => url.startsWith(p))) {
+    return false;
+  }
+  return parseDeepLink(url) !== null;
 }
 
 const handledInitialResponseIds = new Set<string>();

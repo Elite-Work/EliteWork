@@ -21,6 +21,7 @@ import { inboundWebhooksRoutes } from "./routes/webhooks.inbound.routes";
 import { captureRawBody } from "./middleware/webhookSignature.middleware";
 import { createAdminDlqRouter } from "./routes/admin.dlq.routes";
 import { adminFeatureGate } from "./middleware/adminFeatureGate.middleware";
+import { adminAuditOutcomeMiddleware } from "./middleware/adminAuditOutcome.middleware";
 import { env } from "./config/env";
 import { csrfProtection } from "./middleware/csrf.middleware";
 import { createOutboxRoutes } from "./routes/outbox.routes";
@@ -120,6 +121,7 @@ export function createApp(isShuttingDown?: () => boolean): express.Application {
   // public mounts so both the versioned and legacy lanes are tagged; admin and
   // health requests remain "unversioned" and receive no deprecation headers.
   app.use(apiVersionMiddleware);
+  app.use(adminAuditOutcomeMiddleware);
 
   // The public API is served on TWO lanes sharing one router, so behaviour is
   // identical by construction:

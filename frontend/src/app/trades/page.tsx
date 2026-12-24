@@ -75,6 +75,7 @@ export default function TradesPage() {
   const { addToast } = useToast();
   const [activeFilter, setActiveFilter] = useState<TradeStatus>("all");
   const [searchInput, setSearchInput] = useState("");
+  const [isDownloadingArchive, setIsDownloadingArchive] = useState(false);
   // #505: debounce at 300 ms so results update live without one request per
   // keystroke. The backend matches commodity and counterparty name.
   const debouncedSearch = useDebouncedValue(searchInput, 300);
@@ -136,6 +137,34 @@ export default function TradesPage() {
     setSearchInput(value);
   }
 
+  async function handleDownloadArchive() {
+    if (!token || isDownloadingArchive) return;
+
+    setIsDownloadingArchive(true);
+    try {
+      const archive = await api.trades.downloadArchive(token);
+      const url = URL.createObjectURL(archive);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "trades-export.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (downloadError) {
+      addToast({
+        type: "error",
+        title: "Download failed",
+        message:
+          downloadError instanceof Error
+            ? downloadError.message
+            : "Unable to download your trade records. Try again.",
+      });
+    } finally {
+      setIsDownloadingArchive(false);
+    }
+  }
+
   function formatDate(dateString: string) {
     return new Date(dateString).toLocaleDateString("en-US", {
       month: "short",
@@ -188,6 +217,13 @@ export default function TradesPage() {
             Info
           </button>
         </div>
+        <Button
+          variant="secondary"
+          onClick={handleDownloadArchive}
+          disabled={!token || isDownloadingArchive}
+        >
+          {isDownloadingArchive ? "Preparing archive…" : "Download trade records"}
+        </Button>
         <Link href="/trades/create">
           <Button variant="primary">Create Trade</Button>
         </Link>

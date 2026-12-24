@@ -58,6 +58,23 @@ export const tradesApi = {
     return response.blob();
   },
 
+  downloadArchive: async (token: string): Promise<Blob> => {
+    const response = await fetch(resolveApiUrl("/trades/export?format=csv"), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new ApiError(
+        response.status,
+        (data as { error?: string })?.error || response.statusText,
+        data,
+      );
+    }
+
+    return response.blob();
+  },
+
   get: (token: string, id: string) =>
     request<TradeResponse>(`/trades/${id}`, { token }),
 

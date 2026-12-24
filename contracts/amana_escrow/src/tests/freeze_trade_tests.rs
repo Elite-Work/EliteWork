@@ -41,19 +41,19 @@ mod freeze_trade_tests {
 
         client.freeze_trade(&trade_1);
 
-        assert!(client.is_trade_frozen(&trade_1));
-        assert!(!client.is_trade_frozen(&trade_2));
-
-        // Verify TradeFrozenEvent ("TRDFRZ") was emitted
+        // Verify TradeFrozenEvent ("TRDFRZ") was emitted. Read events before
+        // any further host invoke, since testutils keeps only the last invoke.
         let all = env.events().all();
         let events = all.events();
         let last = events.last().unwrap();
         let topics = match &last.body {
             ContractEventBody::V0(v0) => &v0.topics,
         };
-        let expected_topic =
-            ScVal::try_from_val(&env, &symbol_short!("TRDFRZ").into_val(&env)).unwrap();
+        let expected_topic: ScVal = symbol_short!("TRDFRZ").into_val(&env);
         assert_eq!(topics.get(0).unwrap(), &expected_topic);
+
+        assert!(client.is_trade_frozen(&trade_1));
+        assert!(!client.is_trade_frozen(&trade_2));
 
         // Unfrozen trade_2 can still deposit, confirm delivery, and release funds
         client.deposit(&trade_2);

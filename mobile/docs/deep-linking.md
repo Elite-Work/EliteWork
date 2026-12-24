@@ -62,3 +62,13 @@ curl -s https://amanavault.app/.well-known/assetlinks.json | jq .
 Both are served as `application/json` via `frontend/next.config.ts` `headers()`.
 Before release, replace `TEAMID` in the AASA file with the Apple Team ID and the
 Android `sha256_cert_fingerprints` placeholder with the release signing cert.
+
+## Notification taps (#790)
+
+`notificationDataToUrl` resolves a push payload to a link in this order:
+`url`, `path`, then IDs (`disputeId` first when `type` is `dispute`, otherwise
+`tradeId` first). A candidate is used only if it is a first-party link
+(`LINK_PREFIXES`) that `parseDeepLink` recognises; otherwise the next one is
+tried and an unroutable payload is ignored. Signed-out taps are parked and
+replayed after login. The legacy `screen` fallback only applies to signed-in
+users and to `TradeList`, `VaultDashboard` and `CreateTrade`.

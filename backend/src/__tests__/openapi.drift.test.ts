@@ -129,6 +129,12 @@ const IMPLEMENTED_ROUTES = [
   "/disputes/{id}/transition",
   "/api/cooperatives/pilot-register",
   "/api/cooperatives/{id}/trades",
+  "/api/cooperatives/mine",
+  "/api/cooperatives/{id}/management",
+  "/api/cooperatives/{id}/invitations",
+  "/api/cooperatives/invitations/mine",
+  "/api/cooperatives/{id}/invitations/{invitationId}/accept",
+  "/api/cooperatives/{id}/members/{walletAddress}",
 ];
 
 describe("OpenAPI drift detection", () => {

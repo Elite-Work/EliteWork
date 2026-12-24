@@ -67,6 +67,12 @@ describe("OpenAPI documentation coverage", () => {
     "/trades/{id}/history": ["get"],
     "/trades/{id}/history/verify": ["get"],
     "/goals": ["get"],
+    "/api/cooperatives/mine": ["get"],
+    "/api/cooperatives/invitations/mine": ["get"],
+    "/api/cooperatives/{id}/management": ["get"],
+    "/api/cooperatives/{id}/invitations": ["post"],
+    "/api/cooperatives/{id}/invitations/{invitationId}/accept": ["post"],
+    "/api/cooperatives/{id}/members/{walletAddress}": ["patch"],
     "/stellar/account/{address}/balance": ["get"],
     "/stellar/account/create": ["post"],
     "/stellar/assets": ["get"],
@@ -106,6 +112,12 @@ describe("OpenAPI documentation coverage", () => {
     ["/trades/{id}/history", "get"],
     ["/trades/{id}/history/verify", "get"],
     ["/goals", "get"],
+    ["/api/cooperatives/mine", "get"],
+    ["/api/cooperatives/invitations/mine", "get"],
+    ["/api/cooperatives/{id}/management", "get"],
+    ["/api/cooperatives/{id}/invitations", "post"],
+    ["/api/cooperatives/{id}/invitations/{invitationId}/accept", "post"],
+    ["/api/cooperatives/{id}/members/{walletAddress}", "patch"],
   ] as const;
 
   const idempotentOperations = [
@@ -123,6 +135,19 @@ describe("OpenAPI documentation coverage", () => {
       for (const method of methods) {
         expect(spec.paths[route]?.[method]).toBeDefined();
       }
+    }
+  });
+
+  it("documents wallet-scoped cooperative invitation acceptance in both formats", () => {
+    const invitationRoutes = [
+      ["/api/cooperatives/invitations/mine", "get"],
+      ["/api/cooperatives/{id}/invitations/{invitationId}/accept", "post"],
+    ] as const;
+
+    for (const [route, method] of invitationRoutes) {
+      expect(spec.paths[route]?.[method]).toBeDefined();
+      expect(jsonSpec.paths[route]?.[method]).toEqual(spec.paths[route]?.[method]);
+      expect(spec.paths[route]?.[method]?.security).toEqual([{ bearerAuth: [] }]);
     }
   });
 

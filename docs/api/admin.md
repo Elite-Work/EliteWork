@@ -51,6 +51,14 @@ Every privileged admin action is recorded in the application logs with an
 | `spanId` | OpenTelemetry span ID for the specific admin request span |
 | `timestamp` | ISO-8601 timestamp of when the action was performed |
 
+The Admin Action History endpoint also returns durable `AdminActionAudit`
+records with an `outcome` of `SUCCESS` or `FAILURE`. Existing successful
+action handlers write their normal action records. Failed authenticated admin
+mutations are recorded by the request middleware with a `FAILED_` action
+prefix and the HTTP status in `note`; the action name is part of the existing
+hash chain. Requests without an authenticated admin identity are not written
+as admin action outcomes.
+
 ### How admin identity flows through the system
 
 1. `authMiddleware` validates the JWT token and attaches the decoded payload

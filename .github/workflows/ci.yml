@@ -443,6 +443,10 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost:5432/test
         run: pnpm exec prisma migrate deploy
 
+      - name: Validate migration compatibility
+        if: needs.changes.outputs.backend == 'true'
+        run: node ../scripts/check-migration-compat.mjs
+
       - name: Build
         if: needs.changes.outputs.backend_code == 'true'
         run: pnpm build
@@ -519,6 +523,10 @@ jobs:
           NODE_ENV: test
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
         run: pnpm jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatterns='openapi\.(drift|docs)\.test' --verbose
+
+      - name: Detect breaking OpenAPI changes
+        if: needs.changes.outputs.backend_code == 'true'
+        run: node ../scripts/check-openapi-breaking-changes.mjs
 
       - name: Upload coverage report
         if: needs.changes.outputs.backend_code == 'true'
@@ -1016,6 +1024,10 @@ jobs:
             echo "ERROR: WASM artifact not found at $WASM_FILE"
             exit 1
           fi
+
+      - name: Enforce WASM size budget
+        if: needs.changes.outputs.contracts == 'true'
+        run: node ../../scripts/check-wasm-size-budget.mjs --file target/wasm32-unknown-unknown/release/amana_escrow.wasm
 
       - name: Skip note (no contract changes)
         if: needs.changes.outputs.contracts != 'true'

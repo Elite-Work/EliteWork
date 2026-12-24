@@ -5,13 +5,17 @@ import { ActivityIndicator } from 'react-native';
 import { SignAndSubmitXdr } from './SignAndSubmitXdr';
 import {
   signAndSubmitXdr,
+  waitForLedgerConfirmation,
   TransactionSigningError,
 } from '../services/freighterSigner';
 
 jest.mock('../services/freighterSigner', () => ({
   ...jest.requireActual('../services/freighterSigner'),
   signAndSubmitXdr: jest.fn(),
+  waitForLedgerConfirmation: jest.fn(),
 }));
+
+const mockWait = waitForLedgerConfirmation as jest.Mock;
 
 const mockSignAndSubmit = signAndSubmitXdr as jest.Mock;
 
@@ -33,6 +37,21 @@ describe('SignAndSubmitXdr', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSignAndSubmit.mockResolvedValue({ hash: 'hash-001' });
+    mockWait.mockResolvedValue('timeout');
+  });
+
+  it.each([
+    ['confirmed', 'Confirmed on the ledger'],
+    ['failed', 'Failed on the ledger'],
+    ['timeout', 'Waiting for ledger confirmation…'],
+  ])('shows submission and ledger result separately (%s) (#788)', async (outcome, text) => {
+    mockWait.mockResolvedValue(outcome);
+    const { getByTestId, getByText } = renderControl();
+    await act(async () => {
+      fireEvent.press(getByTestId('tx-sign'));
+    });
+    expect(getByText('Transaction submitted')).toBeTruthy();
+    expect(getByTestId('tx-ledger-status').props.children).toBe(text);
   });
 
   it('renders an idle "Sign & submit" button and nothing else', () => {

@@ -28,7 +28,13 @@
  */
 
 import { execFileSync } from "child_process";
-import { readFileSync, readdirSync, existsSync } from "fs";
+import {
+  readFileSync,
+  readdirSync,
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+} from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
@@ -200,8 +206,10 @@ export function analyseTestCoverage(metadata, testsDir, srcDir) {
 function main() {
   const argv = process.argv.slice(2);
   let metadataPath;
+  let jsonOutPath;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--metadata") metadataPath = argv[++i];
+    else if (argv[i] === "--json") jsonOutPath = argv[++i];
   }
 
   let metadata;
@@ -238,6 +246,31 @@ function main() {
     inlineTestFiles,
     undeclaredInlineModules,
   } = coverage;
+
+  const ok =
+    missing.length === 0 &&
+    stale.length === 0 &&
+    hasLibTarget &&
+    undeclaredInlineModules.length === 0;
+
+  if (jsonOutPath) {
+    const resolvedOut = resolve(jsonOutPath);
+    mkdirSync(dirname(resolvedOut), { recursive: true });
+    const payload = {
+      ok,
+      packageName: PACKAGE_NAME,
+      hasLibTarget,
+      integrationFiles: [...integrationFiles].sort(),
+      integrationTargets: integrationTargets
+        .map((t) => ({ name: t.name, file: t.file }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      missing: [...missing].sort(),
+      stale: [...stale].sort(),
+      inlineTestFiles: [...inlineTestFiles].sort(),
+      undeclaredInlineModules: [...undeclaredInlineModules].sort(),
+    };
+    writeFileSync(resolvedOut, JSON.stringify(payload, null, 2) + "\n", "utf8");
+  }
 
   console.log(
     `[contract-test-coverage] cargo test targets: ${integrationTargets.length} integration suite(s) + ${hasLibTarget ? "1" : "0"} library target (inline #[cfg(test)] modules)`,

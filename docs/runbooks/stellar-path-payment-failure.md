@@ -2,7 +2,7 @@
 
 ## Overview
 
-Amana supports funding escrow trades via multi-hop Stellar DEX path payments (`PathPaymentService` in `backend/src/services/pathPayment.service.ts` and `deposit_with_path` / `finalize_path_payment` in `contracts/amana_escrow/src/lib.rs`).
+Amana supports funding escrow trades via multi-hop Stellar DEX path payments (`PathPaymentService` in `backend/src/services/pathPayment.service.ts` and `deposit_with_path` / `finalize_path_payment` in `contracts/amana_escrow/src/lib.rs`). For detailed quote TTL expiry boundaries, `BigInt` slippage validation rules, and envelope timeouts, see [Path-Payment Quote Expiry and Slippage Behavior](../path-payment-quote-expiry-and-slippage.md).
 
 A path payment failure occurs during either:
 1. **Off-chain route discovery (`getPathPaymentQuote`)**: Horizon `strictSendPaths` fails, returns empty liquidity routes, or trips the `horizon-path-payment` circuit breaker (`CircuitBreakerOpenError`).

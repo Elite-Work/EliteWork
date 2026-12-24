@@ -21,7 +21,7 @@ jest.mock('../user.service', () => ({
   findOrCreateUser: jest.fn(),
 }));
 
-const { AuthService } = require('../auth.service');
+const { AuthService, formatAuthChallenge } = require('../auth.service');
 import { JWTPayload } from '../auth.service';
 import { findOrCreateUser } from '../user.service';
 
@@ -83,8 +83,11 @@ describe('AuthService', () => {
   });
 
   describe('verifySignatureAndIssueJWT', () => {
+    const makeChallenge = (nonce = 'nonce-1234567890abcdef') =>
+      formatAuthChallenge(realWallet, 'testnet', nonce);
+
     it('should verify signature and issue a JWT', async () => {
-      const challenge = 'test-challenge';
+      const challenge = makeChallenge();
       const redisMock = getRedisMock();
       redisMock.get.mockResolvedValue(challenge);
       redisMock.del.mockResolvedValue(1);
@@ -113,7 +116,7 @@ describe('AuthService', () => {
     });
 
     it('should throw auth error if signature is invalid', async () => {
-      const challenge = 'test-challenge';
+      const challenge = makeChallenge('nonce-invalid-signature');
       const redisMock = getRedisMock();
       redisMock.get.mockResolvedValue(challenge);
 
@@ -125,7 +128,7 @@ describe('AuthService', () => {
     });
 
     it('burns the challenge after a failed signature attempt to block replay guessing', async () => {
-      const challenge = 'test-challenge';
+      const challenge = makeChallenge('nonce-burn-on-failure');
       const redisMock = getRedisMock();
       redisMock.get.mockResolvedValueOnce(challenge).mockResolvedValueOnce(null);
       redisMock.del.mockResolvedValue(1);
@@ -146,7 +149,7 @@ describe('AuthService', () => {
     });
 
     it('rejects nonce reuse after a successful verification', async () => {
-      const challenge = 'single-use-challenge';
+      const challenge = makeChallenge('nonce-single-use');
       const redisMock = getRedisMock();
       redisMock.get.mockResolvedValueOnce(challenge).mockResolvedValueOnce(null);
       redisMock.del.mockResolvedValue(1);

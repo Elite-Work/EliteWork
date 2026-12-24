@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { StrKey } from '@stellar/stellar-sdk';
-import { AuthService } from '../services/auth.service';
+import { AuthService, parseAuthChallenge } from '../services/auth.service';
 import { authMiddleware } from '../middleware/auth.middleware';
 import { AuthRequest } from '../services/auth.service';
 import { RATE_LIMIT_CONFIG } from '../config/rateLimit';
@@ -36,7 +36,12 @@ router.post('/challenge', authLimiter, async (req, res) => {
   try {
     const { walletAddress } = challengeSchema.parse(req.body);
     const challenge = await AuthService.generateChallenge(walletAddress);
-    res.json({ challenge });
+    const metadata = parseAuthChallenge(challenge);
+    res.json(
+      metadata
+        ? { challenge, nonce: metadata.nonce, network: metadata.network }
+        : { challenge },
+    );
   } catch (err: unknown) {
     const { status, error } = handleAuthError(err, false);
     res.status(status).json({ error });
@@ -47,13 +52,18 @@ const verifySchema = z.object({
   walletAddress: z.string().refine((val: string) => StrKey.isValidEd25519PublicKey(val), {
     message: 'Invalid Stellar public key',
   }),
-  signedChallenge: z.string(),
+  signedChallenge: z.string().min(1),
+  nonce: z.string().trim().min(1).max(128).optional(),
+  network: z.enum(['mainnet', 'testnet']).optional(),
 });
 
 router.post('/verify', authLimiter, async (req, res) => {
   try {
-    const { walletAddress, signedChallenge } = verifySchema.parse(req.body);
-    const token = await AuthService.verifySignatureAndIssueJWT(walletAddress, signedChallenge);
+    const { walletAddress, signedChallenge, nonce, network } = verifySchema.parse(req.body);
+    const token = await AuthService.verifySignatureAndIssueJWT(walletAddress, signedChallenge, {
+      nonce,
+      network,
+    });
     res.json({ token });
   } catch (err: unknown) {
     const { status, error } = handleAuthError(err, true);

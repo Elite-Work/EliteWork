@@ -34,7 +34,7 @@ type EvidenceListDatabase = Pick<PrismaClient, "trade" | "dispute" | "tradeEvide
 
 type ListOptions = { type?: DisputeEvidenceType; page: number; limit: number };
 
-type ViewContext = { isAdmin: boolean; disputeActive: boolean };
+type ViewContext = { isAdmin: boolean; disputeActive: boolean; participant: string };
 
 export class TradeEvidenceListService {
   constructor(
@@ -58,6 +58,7 @@ export class TradeEvidenceListService {
     const view: ViewContext = {
       isAdmin,
       disputeActive: hasActiveDispute(trade.status, dispute?.status),
+      participant: callerAddress,
     };
 
     if (options.type === "manifest") {
@@ -118,7 +119,7 @@ export class TradeEvidenceListService {
       };
     }
 
-    const signed = this.ipfs.getSignedFileUrl(record.cid);
+    const signed = this.ipfs.getSignedFileUrl(record.cid, undefined, view.participant);
     return {
       id: `video:${record.id}`,
       type: "video" as const,

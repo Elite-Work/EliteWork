@@ -150,6 +150,9 @@ export const envSchema = z.object({
   // Webhooks
   WEBHOOK_URL: z.string().url().optional(),
   WEBHOOK_SECRET: z.string().optional(),
+  // Approved outbound webhook egress hosts (comma-separated; "*.example.com" / ".example.com" for subdomains).
+  // Empty means no destination is approved (fail-closed).
+  WEBHOOK_EGRESS_ALLOWLIST: z.string().default(''),
   // Ops alert webhook configuration
   ALERT_WEBHOOK_URL: z.string().url().optional(),
   ALERT_WEBHOOK_SECRET: z.string().optional(),

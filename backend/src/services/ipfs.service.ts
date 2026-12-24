@@ -10,6 +10,17 @@ import {
   CircuitBreakerOpenError,
 } from "../lib/circuitBreaker";
 
+/** Upper bound for evidence download link lifetime (15 minutes). */
+export const MAX_EVIDENCE_DOWNLOAD_TTL_SECONDS = 900;
+
+export interface EvidenceDownloadLinkVerification {
+    valid: boolean;
+    reason?: "malformed_url" | "missing_fields" | "expired" | "invalid_signature" | "wrong_participant";
+    cid?: string;
+    expiresAt?: Date;
+    participant?: string | null;
+}
+
 export class ServiceUnavailableError extends Error {
     status = 503;
     constructor(message = "IPFS service unavailable. Please retry shortly.") {
@@ -205,24 +216,129 @@ export class IPFSService {
         return `${gateway.replace(/\/$/, "")}/${cid}`;
     }
 
+    private static signingSecret(): string {
+        return (
+            process.env.IPFS_URL_SIGNING_SECRET ??
+            env.IPFS_URL_SIGNING_SECRET ??
+            process.env.JWT_SECRET ??
+            env.JWT_SECRET
+        );
+    }
+
+    private static normalizeParticipant(participant?: string): string | undefined {
+        if (typeof participant !== "string") return undefined;
+        const normalized = participant.trim().toLowerCase();
+        return normalized.length > 0 ? normalized : undefined;
+    }
+
+    private static signPayload(cid: string, expires: number, participant?: string): string {
+        const payload = participant ? `${cid}:${expires}:${participant}` : `${cid}:${expires}`;
+        return crypto
+            .createHmac("sha256", IPFSService.signingSecret())
+            .update(payload)
+            .digest("base64url");
+    }
+
     /**
-     * Creates a short-lived URL for a signature-aware IPFS gateway. Configure
-     * the gateway with the same signing secret; public gateway URLs remain
-     * compatible but do not themselves enforce this signature.
+     * Creates a short-lived, participant-bound URL for a signature-aware IPFS
+     * gateway (issue #810). The participant address is part of the signed
+     * material, so a link copied from one user's response cannot be used to
+     * claim access for another participant. Lifetime is capped at 15 minutes.
      */
-    getSignedFileUrl(cid: string, ttlSeconds = env.IPFS_URL_TTL_SECONDS): { url: string; expiresAt: Date } {
-        const safeTtl = Math.min(3600, Math.max(1, ttlSeconds));
+    getSignedFileUrl(
+        cid: string,
+        ttlSeconds = env.IPFS_URL_TTL_SECONDS,
+        participant?: string,
+    ): { url: string; expiresAt: Date } {
+        const normalizedParticipant = IPFSService.normalizeParticipant(participant);
+        const safeTtl = Math.min(
+            MAX_EVIDENCE_DOWNLOAD_TTL_SECONDS,
+            Math.max(1, Math.floor(ttlSeconds)),
+        );
         const expiresAt = new Date(Date.now() + safeTtl * 1000);
         const expires = Math.floor(expiresAt.getTime() / 1000);
-        const secret = process.env.IPFS_URL_SIGNING_SECRET ?? env.IPFS_URL_SIGNING_SECRET ??
-            process.env.JWT_SECRET ?? env.JWT_SECRET;
-        const signature = crypto
-            .createHmac("sha256", secret)
-            .update(`${cid}:${expires}`)
-            .digest("base64url");
+        const signature = IPFSService.signPayload(cid, expires, normalizedParticipant);
         const url = new URL(this.getFileUrl(cid));
         url.searchParams.set("expires", String(expires));
         url.searchParams.set("signature", signature);
+        if (normalizedParticipant) {
+            url.searchParams.set("participant", normalizedParticipant);
+        }
         return { url: url.toString(), expiresAt };
+    }
+
+    /**
+     * Verifies an evidence download link produced by getSignedFileUrl. Rejects
+     * expired links, tampered participant/signature values, and (when supplied)
+     * links issued for a different participant. Fail-closed on any missing field.
+     */
+    verifySignedFileUrl(
+        rawUrl: string,
+        expectedParticipant?: string,
+        nowMs: number = Date.now(),
+    ): EvidenceDownloadLinkVerification {
+        let url: URL;
+        try {
+            url = new URL(rawUrl);
+        } catch {
+            return { valid: false, reason: "malformed_url" };
+        }
+
+        const expiresRaw = url.searchParams.get("expires");
+        const signature = url.searchParams.get("signature");
+        const participantRaw = url.searchParams.get("participant");
+        const expires = expiresRaw ? Number(expiresRaw) : NaN;
+        if (!expiresRaw || !signature || !Number.isFinite(expires) || !Number.isInteger(expires)) {
+            return { valid: false, reason: "missing_fields" };
+        }
+
+        if (expires * 1000 <= nowMs) {
+            return {
+                valid: false,
+                reason: "expired",
+                expiresAt: new Date(expires * 1000),
+                participant: participantRaw ? participantRaw.toLowerCase() : null,
+            };
+        }
+
+        const participant = participantRaw ? participantRaw.trim().toLowerCase() : undefined;
+        let cid = "";
+        try {
+            cid = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() ?? "");
+        } catch {
+            return { valid: false, reason: "malformed_url" };
+        }
+        if (!cid) {
+            return { valid: false, reason: "missing_fields" };
+        }
+
+        const expectedSignature = IPFSService.signPayload(cid, expires, participant);
+        const provided = Buffer.from(signature, "utf8");
+        const expected = Buffer.from(expectedSignature, "utf8");
+        if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+            return { valid: false, reason: "invalid_signature" };
+        }
+
+        const expectedNormalized = IPFSService.normalizeParticipant(expectedParticipant);
+        if (expectedNormalized) {
+            if (!participant || participant !== expectedNormalized) {
+                return {
+                    valid: false,
+                    reason: "wrong_participant",
+                    expiresAt: new Date(expires * 1000),
+                    participant: participant ?? null,
+                };
+            }
+        } else if (!participant) {
+            // Evidence download links must always carry a participant binding.
+            return { valid: false, reason: "wrong_participant" };
+        }
+
+        return {
+            valid: true,
+            cid,
+            expiresAt: new Date(expires * 1000),
+            participant: participant ?? null,
+        };
     }
 }

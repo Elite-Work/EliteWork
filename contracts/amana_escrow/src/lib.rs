@@ -270,12 +270,12 @@ impl EscrowContract {
     /// - `admin`: Address with administrative authority.
     /// - `cngn_contract`: Primary settlement token contract address.
     /// - `treasury`: Address designated to collect platform fees.
-    /// - `fee_bps`: Platform fee rate in basis points (max 10,000).
+    /// - `fee_bps`: Platform fee rate in basis points (max `MAX_FEE_BPS`).
     /// - `source_token`: Default source token address for path payments.
     ///
     /// # Panics
     /// - Panics with `"AlreadyInitialized"` if the contract has already been initialized.
-    /// - Panics if `fee_bps` exceeds `10_000`.
+    /// - Panics if `fee_bps` exceeds `MAX_FEE_BPS` (500 = 5%).
     /// - Panics if caller is not authorized as `admin`.
     ///
     /// # State Effects
@@ -293,7 +293,10 @@ impl EscrowContract {
         if env.storage().instance().has(&DataKey::Initialized) {
             panic!("AlreadyInitialized");
         }
-        assert!(fee_bps <= 10_000, "fee_bps must not exceed 10000");
+        assert!(
+            fee_bps <= MAX_FEE_BPS,
+            "fee_bps must not exceed MAX_FEE_BPS"
+        );
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage()
@@ -2498,6 +2501,19 @@ impl EscrowContract {
         assert!(
             matches!(trade.status, TradeStatus::Disputed),
             "Trade must be in Disputed status"
+        );
+        // Every settlement path (single mediator and quorum) is validated
+        // against the funded escrow amount before any money moves (#801).
+        assert!(
+            seller_gets_bps <= BPS_DIVISOR as u32,
+            "seller_gets_bps must be <= 10_000"
+        );
+        assert!(trade.amount > 0, "Disputed trade has no funded amount");
+        let escrow_balance =
+            token::Client::new(&env, &trade.token).balance(&env.current_contract_address());
+        assert!(
+            escrow_balance >= trade.amount,
+            "InsufficientEscrowBalance: escrow holds less than the funded amount"
         );
 
         // 3. Load the fee terms captured when this trade was created

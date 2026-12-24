@@ -57,6 +57,24 @@ describe('notificationDataToUrl (#496)', () => {
     expect(notificationDataToUrl({ disputeId: 'D-9' })).toBe('/disputes/D-9');
   });
 
+  it('routes dispute notifications to the dispute even when tradeId is present (#790)', () => {
+    expect(
+      notificationDataToUrl({ type: 'dispute', tradeId: 'T-1', disputeId: 'D-9' }),
+    ).toBe('/disputes/D-9');
+    expect(notificationDataToUrl({ type: 'trade', tradeId: 'T-1', disputeId: 'D-9' })).toBe(
+      '/trades/T-1',
+    );
+  });
+
+  it('ignores untrusted hosts and unknown paths, falling back to IDs (#790)', () => {
+    expect(
+      notificationDataToUrl({ url: 'https://evil.example/trades/T-1', tradeId: 'T-2' }),
+    ).toBe('/trades/T-2');
+    expect(notificationDataToUrl({ url: 'https://evil.example/trades/T-1' })).toBeNull();
+    expect(notificationDataToUrl({ path: '/nowhere/1' })).toBeNull();
+    expect(notificationDataToUrl({ tradeId: '   ' })).toBeNull();
+  });
+
   it('returns null for payloads with nothing routable', () => {
     expect(notificationDataToUrl({ screen: 'TradeDetail' })).toBeNull();
     expect(notificationDataToUrl(null)).toBeNull();

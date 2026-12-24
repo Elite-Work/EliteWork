@@ -269,7 +269,7 @@
             .register_stellar_asset_contract_v2(admin.clone())
             .address();
 
-        client.initialize(&admin, &usdc_id, &treasury, &10_000, &usdc_id);
+        client.initialize(&admin, &usdc_id, &treasury, &500, &usdc_id);
         let token_client = token::StellarAssetClient::new(&env, &usdc_id);
         token_client.mint(&buyer, &overflowing_amount);
         let trade_id = client.create_trade(

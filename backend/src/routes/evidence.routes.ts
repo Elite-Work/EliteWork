@@ -10,8 +10,10 @@ import {
     EvidenceRetentionExpiredError,
     EvidenceTradeNotFoundError,
     EvidenceScanError,
-    EvidenceValidationError,
+    EvidenceUploadQuotaExceededError,
+    EvidenceUploadQuotaUnavailableError,
 } from "../services/evidence.service";
+import { ErrorCode } from "../errors/errorCodes";
 import { appLogger } from "../middleware/logger";
 import { validateRequest } from "../middleware/validateRequest";
 import { idempotencyMiddleware } from "../middleware/idempotency";
@@ -199,6 +201,27 @@ export function createEvidenceRouter(
                     return;
                 }
                 if (err instanceof EvidenceScanError) {
+                    res.status(err.status).json({ error: err.message });
+                    return;
+                }
+                if (err instanceof EvidenceUploadQuotaExceededError) {
+                    appLogger.warn(
+                        { scope: err.scope, limit: err.limit, windowMs: err.windowMs },
+                        "[EvidenceRoute] Evidence upload quota exceeded",
+                    );
+                    res.status(err.status).json({
+                        code: ErrorCode.RATE_LIMIT_EXCEEDED,
+                        error: err.message,
+                        details: {
+                            scope: err.scope,
+                            limit: err.limit,
+                            windowMs: err.windowMs,
+                            retryAfterSeconds: Math.ceil(err.windowMs / 1000),
+                        },
+                    });
+                    return;
+                }
+                if (err instanceof EvidenceUploadQuotaUnavailableError) {
                     res.status(err.status).json({ error: err.message });
                     return;
                 }

@@ -19,7 +19,11 @@ const TRADE_ID = "trade-001";
 function createMockPrisma() {
     return {
         trade: { findUnique: jest.fn() },
-        tradeEvidence: { findMany: jest.fn(), create: jest.fn() },
+        tradeEvidence: {
+            findMany: jest.fn(),
+            create: jest.fn(),
+            count: jest.fn().mockResolvedValue(0),
+        },
     } as unknown as PrismaClient;
 }
 

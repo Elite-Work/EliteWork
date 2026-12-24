@@ -6,15 +6,15 @@ import { POST } from "../route";
 
 const legacyReport = {
   "csp-report": {
-    "document-uri": "https://amana.example/trades",
-    referrer: "",
+    "document-uri": "https://amana.example/trades/7c9e6679-7425-40de-944b-e07fc1f90ae7?wallet=GSECRET#frag",
+    referrer: "https://amana.example/?token=secret",
     "violated-directive": "script-src-elem",
     "effective-directive": "script-src-elem",
-    "original-policy": "default-src 'self'; script-src 'self'; report-uri /api/csp-report",
+    "original-policy": "default-src 'self'; script-src 'self' 'nonce-super-secret-nonce'",
     disposition: "report",
-    "blocked-uri": "https://evil.example/inject.js",
+    "blocked-uri": "https://evil.example/inject.js?token=abc",
     "status-code": 200,
-    "script-sample": "",
+    "script-sample": "localStorage.getItem('secret')",
   },
 };
 
@@ -44,6 +44,10 @@ function post(body: string, contentType: string) {
   );
 }
 
+function loggedReports(warn: jest.SpyInstance) {
+  return warn.mock.calls.map((call) => JSON.parse(String(call[1])));
+}
+
 describe("POST /api/csp-report", () => {
   let warn: jest.SpyInstance;
 
@@ -56,15 +60,32 @@ describe("POST /api/csp-report", () => {
   });
 
   describe("real violation payloads", () => {
-    it("accepts the legacy application/csp-report shape and logs the inner violation", async () => {
+    it("accepts the legacy application/csp-report shape and logs a sanitized violation", async () => {
       const res = await post(JSON.stringify(legacyReport), "application/csp-report");
 
       expect(res.status).toBe(204);
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(
-        "[csp-violation]",
-        JSON.stringify(legacyReport["csp-report"]),
-      );
+      expect(warn.mock.calls[0][0]).toBe("[csp-violation]");
+      expect(loggedReports(warn)[0]).toEqual({
+        directive: "script-src-elem",
+        disposition: "report",
+        blocked: "https://evil.example/inject.js",
+        document: "https://amana.example/trades/:id",
+        statusCode: 200,
+      });
+    });
+
+    it("never logs the CSP nonce, query strings, referrer, or script sample", async () => {
+      await post(JSON.stringify(legacyReport), "application/csp-report");
+
+      const serialized = JSON.stringify(warn.mock.calls);
+      expect(serialized).not.toContain("super-secret-nonce");
+      expect(serialized).not.toContain("wallet=");
+      expect(serialized).not.toContain("token=");
+      expect(serialized).not.toContain("GSECRET");
+      expect(serialized).not.toContain("localStorage");
+      expect(serialized).not.toContain("referrer");
+      expect(serialized).not.toContain("original-policy");
     });
 
     it("accepts the Reporting API application/reports+json shape and logs the report body", async () => {
@@ -72,10 +93,13 @@ describe("POST /api/csp-report", () => {
 
       expect(res.status).toBe(204);
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(
-        "[csp-violation]",
-        JSON.stringify(reportingApiPayload[0].body),
-      );
+      expect(loggedReports(warn)[0]).toEqual({
+        directive: "script-src-elem",
+        disposition: "report",
+        blocked: "https://evil.example/inject.js",
+        document: "https://amana.example/trades",
+        statusCode: 200,
+      });
     });
 
     it("logs every report in a batched Reporting API payload", async () => {
@@ -86,9 +110,23 @@ describe("POST /api/csp-report", () => {
       expect(warn).toHaveBeenCalledTimes(2);
     });
 
+    it("handles keyword blocked URIs and non-http schemes without leaking raw data", async () => {
+      await post(
+        JSON.stringify([
+          { body: { effectiveDirective: "script-src-elem", blockedURL: "inline" } },
+          { body: { effectiveDirective: "img-src", blockedURL: "data:text/html,<script>" } },
+        ]),
+        "application/reports+json",
+      );
+
+      const reports = loggedReports(warn);
+      expect(reports[0].blocked).toBe("inline");
+      expect(reports[1].blocked).toBe("data:");
+      expect(JSON.stringify(reports)).not.toContain("<script>");
+    });
+
     it("returns an empty body", async () => {
       const res = await post(JSON.stringify(legacyReport), "application/csp-report");
-
       expect(await res.text()).toBe("");
     });
   });

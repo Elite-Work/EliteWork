@@ -1,4 +1,9 @@
 import type { ExpoConfig } from 'expo/config';
+import { assertProductionMobileEnvironment } from './src/constants/stellarNetwork';
+
+// Issue #815: fail the production build if the resolved Stellar/API config
+// would embed a testnet or otherwise insecure endpoint.
+assertProductionMobileEnvironment(process.env);
 
 // Fail the config evaluation for a production build before stale testnet
 // settings can be baked into the native project or JS bundle. Preview,

@@ -5,34 +5,30 @@ import { resolveStellarConfig } from './stellarConfig';
  * Stellar network configuration used when signing and submitting
  * transactions from the mobile app.
  *
- * `EXPO_PUBLIC_STELLAR_NETWORK` accepts the friendly names already used in
- * `.env.example` (`testnet` | `public`). A full network passphrase is also
- * accepted so the value stays interchangeable with the web frontend, which
- * reads the passphrase from the same variable name.
- *
- * Release bundles (where `__DEV__` is false) fail fast if the environment is
- * missing or still points at testnet. This is a second guard behind the
- * production-build validation in `app.config.ts`.
+ * `EXPO_PUBLIC_STELLAR_NETWORK` accepts `public` or a full network passphrase.
+ * `testnet` is the development default only. Production builds fail closed
+ * (see `stellarNetwork.ts`, issue #815) instead of silently embedding testnet
+ * endpoints.
  */
-const isProductionRuntime =
-  typeof __DEV__ !== 'undefined' &&
-  __DEV__ === false &&
-  process.env.EXPO_PUBLIC_E2E_MODE !== 'true';
+import { isProductionMobileBuild, resolveStellarNetworkConfig } from './stellarNetwork';
 
-const resolved = resolveStellarConfig({
-  network: process.env.EXPO_PUBLIC_STELLAR_NETWORK,
-  rpcUrl: process.env.EXPO_PUBLIC_STELLAR_RPC_URL,
-  production: isProductionRuntime,
+declare const __DEV__: boolean | undefined;
+
+const isDev = typeof __DEV__ === 'boolean' ? __DEV__ : undefined;
+
+export const STELLAR_NETWORK_CONFIG = resolveStellarNetworkConfig(process.env, {
+  isDev,
 });
 
-/** Network selected by the validated environment. */
-export const STELLAR_NETWORK = resolved.network;
-
 /** Network passphrase the wallet must sign against. */
-export const STELLAR_NETWORK_PASSPHRASE: string = resolved.passphrase;
+export const STELLAR_NETWORK_PASSPHRASE: string = STELLAR_NETWORK_CONFIG.passphrase;
 
 /**
  * Soroban RPC endpoint that receives the signed transaction. Override with
  * `EXPO_PUBLIC_STELLAR_RPC_URL` (e.g. a private/paid RPC provider).
  */
-export const STELLAR_RPC_URL: string = resolved.rpcUrl;
+export const STELLAR_RPC_URL: string = STELLAR_NETWORK_CONFIG.rpcUrl;
+
+export const STELLAR_NETWORK_NAME = STELLAR_NETWORK_CONFIG.network;
+
+export { isProductionMobileBuild };

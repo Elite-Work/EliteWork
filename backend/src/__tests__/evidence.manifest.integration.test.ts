@@ -48,7 +48,7 @@ const baseTrade = {
 function createMockPrisma() {
   return {
     trade: { findUnique: jest.fn() },
-    tradeEvidence: { findMany: jest.fn(), create: jest.fn() },
+    tradeEvidence: { findMany: jest.fn(), create: jest.fn(), count: jest.fn().mockResolvedValue(0) },
     deliveryManifest: { findUnique: jest.fn(), create: jest.fn() },
   } as unknown as PrismaClient;
 }

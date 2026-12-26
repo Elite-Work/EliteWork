@@ -86,6 +86,14 @@ npm run test:coverage
 npm run test:visual
 ```
 
+### Accessibility tests
+
+```bash
+pnpm test src/__tests__/accessibility
+```
+
+Runs the `jest-axe` suites. For the manual keyboard, screen reader and zoom pass on the buyer, seller and mediator flows, use the [accessibility QA checklist](../docs/accessibility-qa-checklist.md).
+
 ### Visual regression tests
 
 ```bash

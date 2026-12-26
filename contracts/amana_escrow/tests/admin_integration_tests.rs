@@ -19,7 +19,10 @@ use soroban_sdk::{
     Address, IntoVal, Symbol, TryIntoVal, Val,
 };
 
-fn clawback_events(env: &soroban_sdk::Env) -> std::vec::Vec<(std::vec::Vec<ScVal>, std::vec::Vec<ScVal>)> {
+/// A single clawback event record: (topics, data field values).
+type ClawbackEventRecord = (std::vec::Vec<ScVal>, std::vec::Vec<ScVal>);
+
+fn clawback_events(env: &soroban_sdk::Env) -> std::vec::Vec<ClawbackEventRecord> {
     let all = env.events().all();
     let expected_topic: ScVal = IntoVal::<soroban_sdk::Env, Val>::into_val(
         &Symbol::new(env, "CLWBCK"),
@@ -260,20 +263,19 @@ fn test_admin_clawback_updates_trade_history() {
     client.admin_clawback(&trade_id, &amount, &h.buyer);
 
     let history = client.get_trade_history(&trade_id);
-    let clawback_events: std::vec::Vec<_> = history
+    let clawback_history_events: std::vec::Vec<_> = history
         .iter()
         .filter(|e| {
             let et = e.event_type.clone();
             // Soroban String has no std Display; compare via to_string helper on bytes length / known tags
-            !et.is_empty()
-                && (et == soroban_sdk::String::from_str(&h.env, "clawback_full")
-                    || et == soroban_sdk::String::from_str(&h.env, "clawback_partial")
-                    || et == soroban_sdk::String::from_str(&h.env, "admin_clawback"))
+            et == soroban_sdk::String::from_str(&h.env, "clawback_full")
+                || et == soroban_sdk::String::from_str(&h.env, "clawback_partial")
+                || et == soroban_sdk::String::from_str(&h.env, "admin_clawback")
         })
         .collect();
 
     assert!(
-        !clawback_events.is_empty(),
+        !clawback_history_events.is_empty(),
         "Trade history should contain clawback event"
     );
 }

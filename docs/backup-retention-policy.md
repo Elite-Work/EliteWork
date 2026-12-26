@@ -30,9 +30,10 @@ policies.
   (`scripts/db-backup.sh`) prior to upload; Aurora volumes and snapshots use
   AWS KMS encryption at rest.
 - **PII Segregation & Erasure**: Sensitive user fields follow
-  [pii-encryption.md](./pii-encryption.md). When a participant invokes erasure
-  (`privacy.routes.ts`), live PII columns are anonymized/crypto-shredded while
-  preserving pseudonymized trade-record integrity. Historical backups expire
+  [pii-encryption.md](./pii-encryption.md) and the participant export/erasure
+  lifecycle in [participant-data-lifecycle.md](./participant-data-lifecycle.md). When a participant invokes erasure
+  (`privacy.routes.ts`), live off-chain user and trade rows are erased transactionally while
+  immutable audit trails and on-chain Soroban ledger state remain permanent. Historical backups expire
   automatically under the bounded `7d / 4w / 12m` rotation schedule; any
   restore from an older backup must re-apply the erasure log before serving
   traffic.

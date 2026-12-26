@@ -14,6 +14,7 @@ across every endpoint. For endpoint-by-endpoint detail see:
 - [treasury.md](./treasury.md) - treasury balance, config, and admin withdrawals
 - [admin.md](./admin.md) - admin-only endpoints
 - [errors.md](./errors.md) - error code reference
+- [participant-data-lifecycle.md](../participant-data-lifecycle.md) - participant data export, deletion, and on-chain permanence
 
 The machine-readable spec lives at
 [`backend/src/docs/openapi.json`](../../backend/src/docs/openapi.json) /

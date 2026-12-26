@@ -51,6 +51,14 @@ Every privileged admin action is recorded in the application logs with an
 | `spanId` | OpenTelemetry span ID for the specific admin request span |
 | `timestamp` | ISO-8601 timestamp of when the action was performed |
 
+The Admin Action History endpoint also returns durable `AdminActionAudit`
+records with an `outcome` of `SUCCESS` or `FAILURE`. Existing successful
+action handlers write their normal action records. Failed authenticated admin
+mutations are recorded by the request middleware with a `FAILED_` action
+prefix and the HTTP status in `note`; the action name is part of the existing
+hash chain. Requests without an authenticated admin identity are not written
+as admin action outcomes.
+
 ### How admin identity flows through the system
 
 1. `authMiddleware` validates the JWT token and attaches the decoded payload
@@ -387,6 +395,22 @@ newest first. Backs the admin action history panel in the frontend.
   "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
 }
 ```
+
+## Administrator access to participant PII
+
+Administrator privacy routes (`GET /admin/privacy/users/:walletAddress/export`
+and `DELETE /admin/privacy/users/:walletAddress`) require an explicit reason
+code on every call, supplied as `reasonCode` in the request body, as a query
+parameter, or in the `X-Admin-Reason-Code` header. The code must be one of the
+values in `ADMIN_REASON_CODES` (including `PII_ACCESS`, `PII_EXPORT`,
+`PII_ERASURE`). Missing or invalid codes get `400` before any participant data
+is read or changed.
+
+Before processing, the server writes an `AdminActionAudit` row with action
+`ADMIN_PII_ACCESS`, actor wallet, target participant reference and the reason
+code/operation in `note`. If that audit write fails, the request fails closed
+with `500` and no PII is returned. Structured logs include a hashed target
+reference and reason code, never the raw participant data.
 
 ## Batch trade status updates
 

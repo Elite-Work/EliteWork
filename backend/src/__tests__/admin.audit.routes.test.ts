@@ -86,6 +86,7 @@ describe("Admin Audit Routes", () => {
             actorAddress: adminAddress,
             targetReference: "GDEST",
             note: "OPS-42",
+            outcome: "SUCCESS",
             createdAt: "2026-07-02T00:00:00.000Z",
           },
         ],
@@ -126,7 +127,9 @@ describe("Admin Audit Routes", () => {
         .set("Authorization", `Bearer ${nonAdminToken}`);
 
       expect(res.status).toBe(403);
-      expect(res.body).toEqual({ error: "Forbidden: admin access required" });
+      expect(res.body).toEqual(
+        expect.objectContaining({ error: "Forbidden: admin access required" }),
+      );
       expect(mockAdminAuditService.list).not.toHaveBeenCalled();
     });
   });

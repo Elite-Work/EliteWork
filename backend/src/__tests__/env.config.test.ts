@@ -210,7 +210,14 @@ describe('env config — optional fields absent or malformed', () => {
 
 describe('env config — aggregated boot validation (multi-error report)', () => {
   it('reports ALL missing required variables, not just the first', () => {
-    const { JWT_SECRET: _, DATABASE_URL: __, AMANA_ESCROW_CONTRACT_ID: ___, USDC_CONTRACT_ID: ____, ...rest } = VALID_BASE;
+    const {
+      JWT_SECRET: _,
+      DATABASE_URL: __,
+      AMANA_ESCROW_CONTRACT_ID: ___,
+      USDC_CONTRACT_ID: ____,
+      ADMIN_SECRET_KEY: _____,
+      ...rest
+    } = VALID_BASE;
     const issues = collectEnvIssues(rest);
     const keys = issues.map((i) => i.key);
     expect(keys).toContain('JWT_SECRET');
@@ -222,7 +229,13 @@ describe('env config — aggregated boot validation (multi-error report)', () =>
   });
 
   it('throws an EnvironmentValidationError carrying every issue', () => {
-    const { JWT_SECRET: _, DATABASE_URL: __, USDC_CONTRACT_ID: ___, ...rest } = VALID_BASE;
+    const {
+      JWT_SECRET: _,
+      DATABASE_URL: __,
+      USDC_CONTRACT_ID: ___,
+      AMANA_ESCROW_CONTRACT_ID: ____,
+      ...rest
+    } = VALID_BASE;
     expect(() => assertValidEnv(rest)).toThrow(EnvironmentValidationError);
     try {
       assertValidEnv(rest);
@@ -297,6 +310,23 @@ describe('env config — typed bad-shape paths', () => {
   it('fails when IPFS_URL_TTL_SECONDS is over the max', () => {
     const issues = collectEnvIssues({ ...VALID_BASE, IPFS_URL_TTL_SECONDS: '99999' });
     expect(issues.map((i) => i.key)).toContain('IPFS_URL_TTL_SECONDS');
+  });
+
+  it.each([
+    ['IPFS_UPLOAD_TIMEOUT_MS', 120_000],
+    ['IPFS_UPLOAD_TOTAL_TIMEOUT_MS', 300_000],
+    ['IPFS_STREAM_TIMEOUT_MS', 60_000],
+    ['IPFS_STREAM_TOTAL_TIMEOUT_MS', 120_000],
+    ['IPFS_STREAM_IDLE_TIMEOUT_MS', 120_000],
+  ])('keeps %s between 1 and %i', (key, max) => {
+    const failingKeys = (value: string) =>
+      collectEnvIssues({ ...VALID_BASE, [key]: value }).map((i) => i.key);
+
+    expect(failingKeys('1')).not.toContain(key);
+    expect(failingKeys(String(max))).not.toContain(key);
+    expect(failingKeys('0')).toContain(key);
+    expect(failingKeys('-1')).toContain(key);
+    expect(failingKeys(String(max + 1))).toContain(key);
   });
 
   it('fails when WEBHOOK_URL is malformed', () => {

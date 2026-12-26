@@ -5,7 +5,13 @@ authentication, base URLs, rate limits, and pagination conventions that apply
 across every endpoint. For endpoint-by-endpoint detail see:
 
 - [trades.md](./trades.md) - trade lifecycle endpoints
+- [dispute.md](./dispute.md) - dispute and dispute category endpoints
+- [evidence.md](./evidence.md) - evidence upload and retrieval endpoints
 - [stellar.md](./stellar.md) - Stellar network proxy endpoints
+- [manifest.md](./manifest.md) - trade delivery manifest endpoints
+- [wallet.md](./wallet.md) - caller's wallet balance and path payment quotes
+- [webhooks.md](./webhooks.md) - webhook subscriptions and inbound provider callbacks
+- [treasury.md](./treasury.md) - treasury balance, config, and admin withdrawals
 - [admin.md](./admin.md) - admin-only endpoints
 - [errors.md](./errors.md) - error code reference
 
@@ -31,11 +37,16 @@ Amana authenticates wallets with a challenge/response flow instead of
 passwords, since the only identity a client has is a Stellar keypair:
 
 1. `POST /auth/challenge` with your wallet's public key. The server returns a
-   short-lived, single-use challenge string.
-2. Sign the challenge with your Stellar secret key (client-side - the secret
-   key never leaves the wallet).
-3. `POST /auth/verify` with the public key and the signature. The server
-   verifies it against the challenge and returns a JWT bearer token.
+   short-lived, single-use challenge string bound to a random nonce and the
+   active Stellar network (`STELLAR_NETWORK`), plus `nonce` and `network`
+   metadata for clients that want to validate the binding explicitly.
+2. Sign the challenge string with your Stellar secret key (client-side - the
+   secret key never leaves the wallet).
+3. `POST /auth/verify` with the public key and the signature. Optionally send
+   the returned `nonce` and `network`; if sent they must match the stored
+   challenge, and the server always rejects challenges from another network or
+   a plain/unbound challenge value. The challenge is consumed on the first
+   verification attempt and returns a JWT bearer token.
 4. Send `Authorization: Bearer <token>` on every subsequent protected
    request.
 5. `POST /auth/logout` revokes the current token immediately by adding its
@@ -45,7 +56,7 @@ passwords, since the only identity a client has is a Stellar keypair:
 curl -X POST http://localhost:4000/auth/challenge \
   -H 'Content-Type: application/json' \
   -d '{"walletAddress":"GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"}'
-# => {"challenge":"amana:login:1742794421:7ced1c65a9a44a7d"}
+# => {"challenge":"Amana authentication request\nWallet: gaaa...whf\nNetwork: testnet\nNonce: ...","nonce":"...","network":"testnet"}
 
 curl -X POST http://localhost:4000/auth/verify \
   -H 'Content-Type: application/json' \
@@ -95,6 +106,8 @@ otherwise. Defaults (all configurable via environment variables):
 | `authRefresh` | Token refresh flows | 15 minutes | 30 |
 | `user` | User profile endpoints | 1 minute | 30 |
 | `dispute` | `POST /trades/:id/dispute` | 1 hour | 5 |
+| `evidenceUpload` | `POST /evidence/video` (per wallet) | 1 hour | 20 |
+| `pilotRegister` | `POST /cooperatives/pilot-register` (per client IP, shared by every path alias) | 1 hour | 5 |
 
 A request over the limit gets `429 Too Many Requests`:
 

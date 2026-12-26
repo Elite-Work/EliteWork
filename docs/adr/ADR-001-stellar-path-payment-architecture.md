@@ -49,11 +49,15 @@ of the API.
    builds or submits a transaction; it only returns candidate routes
    (`source_amount`, `destination_amount`, `path`, etc.) for the client to
    choose from before initiating an actual payment/deposit flow elsewhere.
-5. **No caching of path payment quotes.** Unlike `stellar.asset.ts` (which
-   caches asset lookups for 5 minutes - see
+5. **No caching of path payment quotes.** *(Updated: short-TTL Redis caching
+   with configurable expiry `QUOTE_CACHE_TTL_SECONDS=30` and slippage checks
+   `QUOTE_MAX_SLIPPAGE_BPS=500` was subsequently added in
+   `backend/src/services/quoteCache.service.ts`; see
+   [Path-Payment Quote Expiry and Slippage Behavior](../path-payment-quote-expiry-and-slippage.md).)*
+   Unlike `stellar.asset.ts` (which caches asset lookups for 5 minutes - see
    [docs/api/stellar.md](../api/stellar.md#assets)), path quotes are
-   time-sensitive to DEX liquidity and are deliberately fetched live every
-   time rather than risking a stale quote a user acts on.
+   time-sensitive to DEX liquidity and are strictly bounded by short TTLs and
+   slippage guards so callers never act silently on stale quotes.
 
 ## Consequences
 

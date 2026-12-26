@@ -12,6 +12,12 @@ import {
   PayoutIntentService,
   payoutIntentService as defaultPayoutIntentService,
 } from "../services/payoutIntent.service";
+import {
+  SettlementRejectionCode,
+  SettlementRejectionInput,
+  SettlementRejectionService,
+  settlementRejectionService as defaultSettlementRejectionService,
+} from "../services/settlementRejection.service";
 
 const releaseParamsSchema = z.object({
   id: z.string().min(1),
@@ -74,6 +80,7 @@ export function createEscrowReleaseRouter(
   prisma: ReleasePrisma = defaultPrisma as ReleasePrisma,
   contractService: Pick<ContractService, "buildReleaseMilestoneTx"> = new ContractService(),
   payoutIntents: Pick<PayoutIntentService, "claim"> = defaultPayoutIntentService,
+  rejections: Pick<SettlementRejectionService, "record"> = defaultSettlementRejectionService,
 ) {
   const router = Router();
 
@@ -95,15 +102,49 @@ export function createEscrowReleaseRouter(
           return;
         }
 
-        if (trade.status !== TradeStatus.FUNDED && trade.status !== TradeStatus.DELIVERED) {
-          res.status(400).json({
-            error: `Trade must be FUNDED or DELIVERED for milestone release (current: ${trade.status})`,
+        const recordRejection = (
+          reasonCode: SettlementRejectionCode,
+          message: string,
+          extra: Pick<SettlementRejectionInput, "idempotencyKey" | "details"> = {},
+        ) => {
+          // Not awaited: diagnostics must not delay the response.
+          void rejections.record({
+            tradeId: trade.tradeId,
+            kind: "MILESTONE_RELEASE",
+            milestoneIndex,
+            requestedBy: walletAddress,
+            idempotencyKey: idempotencyKeyFrom(req),
+            reasonCode,
+            message,
+            ...extra,
           });
+        };
+        const reject = (
+          httpStatus: number,
+          reasonCode: SettlementRejectionCode,
+          message: string,
+          details?: SettlementRejectionInput["details"],
+        ) => {
+          recordRejection(reasonCode, message, { details });
+          res.status(httpStatus).json({ error: message });
+        };
+
+        if (trade.status !== TradeStatus.FUNDED && trade.status !== TradeStatus.DELIVERED) {
+          reject(
+            400,
+            "INVALID_TRADE_STATUS",
+            `Trade must be FUNDED or DELIVERED for milestone release (current: ${trade.status})`,
+            { currentStatus: trade.status },
+          );
           return;
         }
 
         if (!canRelease(trade, walletAddress)) {
-          res.status(403).json({ error: "Only the buyer or an admin may release a milestone" });
+          reject(
+            403,
+            "CALLER_NOT_AUTHORIZED",
+            "Only the buyer or an admin may release a milestone",
+          );
           return;
         }
 
@@ -118,12 +159,12 @@ export function createEscrowReleaseRouter(
         });
 
         if (schedule.length === 0) {
-          res.status(404).json({ error: "Release schedule not found" });
+          reject(404, "RELEASE_SCHEDULE_NOT_FOUND", "Release schedule not found");
           return;
         }
 
         if (schedule.every((milestone: { releasedAt: Date | null }) => milestone.releasedAt)) {
-          res.status(409).json({ error: "Release schedule is already completed" });
+          reject(409, "RELEASE_SCHEDULE_COMPLETED", "Release schedule is already completed");
           return;
         }
 
@@ -131,17 +172,26 @@ export function createEscrowReleaseRouter(
           (item: { milestoneIndex: number }) => item.milestoneIndex === milestoneIndex,
         );
         if (!milestone) {
-          res.status(400).json({ error: "Milestone index is outside the release schedule" });
+          reject(
+            400,
+            "MILESTONE_OUT_OF_RANGE",
+            "Milestone index is outside the release schedule",
+            { scheduleLength: schedule.length },
+          );
           return;
         }
 
         if (milestone.releasedAt) {
-          res.status(409).json({ error: "Milestone has already been released" });
+          reject(409, "MILESTONE_ALREADY_RELEASED", "Milestone has already been released", {
+            releasedAt: milestone.releasedAt.toISOString(),
+          });
           return;
         }
 
         if (milestone.dueAt.getTime() > Date.now()) {
-          res.status(400).json({ error: "Milestone is not due yet" });
+          reject(400, "MILESTONE_NOT_DUE", "Milestone is not due yet", {
+            dueAt: milestone.dueAt.toISOString(),
+          });
           return;
         }
 
@@ -165,6 +215,14 @@ export function createEscrowReleaseRouter(
           if (duplicate) {
             // An earlier attempt is unresolved. Reconciliation decides its
             // outcome; re-issuing a transaction here could double-pay.
+            recordRejection(
+              "PAYOUT_IN_PROGRESS",
+              "A release for this milestone is already in progress",
+              {
+                idempotencyKey: intent.idempotencyKey,
+                details: { intentStatus: intent.status, txHash: intent.txHash },
+              },
+            );
             res.status(409).json({
               error: "A release for this milestone is already in progress",
               idempotencyKey: intent.idempotencyKey,
@@ -175,6 +233,10 @@ export function createEscrowReleaseRouter(
           }
         } catch (error) {
           if (error instanceof DuplicatePayoutError) {
+            recordRejection("PAYOUT_ALREADY_SETTLED", "This milestone has already been released", {
+              idempotencyKey: error.intent.idempotencyKey,
+              details: { txHash: error.intent.txHash },
+            });
             res.status(409).json({
               error: "This milestone has already been released",
               idempotencyKey: error.intent.idempotencyKey,
@@ -185,11 +247,21 @@ export function createEscrowReleaseRouter(
           throw error;
         }
 
-        const { unsignedXdr } = await contractService.buildReleaseMilestoneTx({
-          tradeId: trade.tradeId,
-          sourceAddress: walletAddress,
-          milestoneIndex,
-        });
+        let unsignedXdr: string;
+        try {
+          ({ unsignedXdr } = await contractService.buildReleaseMilestoneTx({
+            tradeId: trade.tradeId,
+            sourceAddress: walletAddress,
+            milestoneIndex,
+          }));
+        } catch (error) {
+          recordRejection(
+            "TX_BUILD_FAILED",
+            error instanceof Error ? error.message : String(error),
+            { idempotencyKey: intentKey },
+          );
+          throw error;
+        }
 
         // The key goes back to the caller so the signed submission can be tied
         // to this intent, and so a retry can reuse it verbatim.

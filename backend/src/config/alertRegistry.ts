@@ -35,10 +35,23 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     runbookUrl: "docs/runbooks/incident-response.md#severity-levels",
     description: "Primary database is unreachable or the connection pool is exhausted.",
   },
+  db_pool_saturation: {
+    routing: "ticket",
+    runbookUrl: "docs/backend.md#5-observability",
+    description: "An instance's Prisma connection pool is full or queueing queries; requests may soon fail with P2024.",
+  },
   redis_connection_failure: {
     routing: "page",
-    runbookUrl: "docs/runbooks/incident-response.md#severity-levels",
-    description: "Redis is unreachable, degrading caching, sessions, and rate limiting.",
+    runbookUrl: "docs/runbooks/redis-outage-active-settlement.md",
+    description:
+      "Redis is unreachable, failing auth/settlement paths closed and degrading caching, queues, and rate limiting.",
+  },
+  redis_token_revocation_eviction_pressure: {
+    routing: "page",
+    runbookUrl: "docs/runbooks/redis-token-revocation-eviction.md",
+    description:
+      "Redis memory or eviction pressure threatens token-revocation denylist entries (revoked_jti:*).",
+    dedupeWindowMs: 10 * 60_000,
   },
   cache_unavailable: {
     routing: "ticket",
@@ -104,6 +117,13 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     description: "A scheduled staging synthetic probe (auth -> create -> deposit -> release) failed.",
     // Probes run hourly; a 15-minute dedupe window avoids re-paging on
     // every subsequent run while the same underlying break is being fixed.
+    dedupeWindowMs: 15 * 60_000,
+  },
+  evidence_mediator_probe_failure: {
+    routing: "page",
+    runbookUrl: "docs/synthetic-probes-policy.md#evidence-retrieval-and-mediator-review-probe",
+    description:
+      "The scheduled evidence retrieval and mediator review synthetic probe failed (dispute queue, evidence metadata, or IPFS range stream).",
     dedupeWindowMs: 15 * 60_000,
   },
   pii_log_leak_detected: {

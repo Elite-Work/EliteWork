@@ -10,6 +10,7 @@ on:
       - 'scripts/staging-up.sh'
       - 'scripts/staging-validate.sh'
       - 'scripts/staging-admin-smoke-test.sh'
+      - 'scripts/publish-staging-smoke-artifacts.mjs'
       - 'scripts/grafana-deploy-annotation.sh'
       - 'scripts/migrate-*.sh'
       - 'backend/**'
@@ -23,6 +24,7 @@ on:
       - 'scripts/staging-up.sh'
       - 'scripts/staging-validate.sh'
       - 'scripts/staging-admin-smoke-test.sh'
+      - 'scripts/publish-staging-smoke-artifacts.mjs'
       - 'scripts/grafana-deploy-annotation.sh'
       - 'scripts/migrate-*.sh'
       - 'backend/**'
@@ -71,13 +73,67 @@ jobs:
           ./scripts/staging-up.sh
         timeout-minutes: 10
 
+      - name: Start backend service
+        working-directory: backend
+        run: |
+          set -a
+          source ../.env.staging
+          set +a
+          export DATABASE_URL="${STAGING_DATABASE_URL:-postgresql://postgres:staging-password@localhost:5434/amana_staging}"
+          export REDIS_URL="${STAGING_REDIS_URL:-redis://localhost:6380}"
+          export JWT_SECRET="${JWT_SECRET:-ci-staging-jwt-secret-placeholder-minimum-32}"
+          export AMANA_ESCROW_CONTRACT_ID="${AMANA_ESCROW_CONTRACT_ID:-CCY3G5O6M7K8N9P0Q1R2S3T4U5V6W7X8Y9Z0A1B2C3}"
+          export USDC_CONTRACT_ID="${USDC_CONTRACT_ID:-test-usdc-contract}"
+          export ADMIN_SECRET_KEY="${ADMIN_SECRET_KEY:-test-admin-secret-key-value}"
+          nohup npm run dev > /tmp/amana-backend.log 2>&1 &
+          echo $! > /tmp/amana-backend.pid
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:4000/health/live >/dev/null; then
+              echo "Backend is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/amana-backend.log
+          exit 1
+
       - name: Validate staging deployment
-        run: ./scripts/staging-validate.sh
+        run: |
+          set -o pipefail
+          mkdir -p reports/staging-smoke/raw
+          ./scripts/staging-validate.sh 2>&1 | tee reports/staging-smoke/raw/staging-validate.log
         timeout-minutes: 5
 
       - name: Run Staging Admin Smoke Test
-        run: ./scripts/staging-admin-smoke-test.sh
+        run: |
+          set -o pipefail
+          mkdir -p reports/staging-smoke/raw
+          ./scripts/staging-admin-smoke-test.sh 2>&1 | tee reports/staging-smoke/raw/staging-admin-smoke.log
         timeout-minutes: 5
+
+      - name: Publish deterministic staging smoke-test artifacts
+        if: always()
+        run: |
+          PUBLISH_STATUS=0
+          node ./scripts/publish-staging-smoke-artifacts.mjs \
+            --validate-log reports/staging-smoke/raw/staging-validate.log \
+            --admin-log reports/staging-smoke/raw/staging-admin-smoke.log \
+            --output-dir reports/staging-smoke/artifacts \
+            --run-id "${{ github.run_id }}" \
+            --run-attempt "${{ github.run_attempt }}" \
+            --git-sha "${{ github.sha }}" \
+            --workflow "${{ github.workflow }}" || PUBLISH_STATUS=$?
+          node ./scripts/publish-staging-smoke-artifacts.mjs \
+            --verify reports/staging-smoke/artifacts
+          exit "$PUBLISH_STATUS"
+
+      - name: Upload staging smoke-test artifacts
+        if: always() && hashFiles('reports/staging-smoke/artifacts/manifest.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-smoke-artifacts-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: reports/staging-smoke/artifacts/
+          retention-days: 30
 
       - name: Annotate Grafana golden-signals dashboard with this deploy
         if: success()

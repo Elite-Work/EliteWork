@@ -1,5 +1,6 @@
 // src/app/layout.tsx
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Manrope } from "next/font/google";
 
 import "./globals.css";
@@ -12,6 +13,7 @@ import { ToastProvider } from "@/hooks/useToast";
 import { ThemeProvider } from "@/hooks/useTheme";
 import RegisterSW from "@/components/RegisterSW";
 import { FeatureFlagsProvider } from "@/components/FeatureFlagsProvider";
+import { QueryProvider } from "@/components/QueryProvider";
 import { FlagDebugPanel } from "@/components/admin/FlagDebugPanel";
 
 const geistSans = Geist({
@@ -70,32 +72,35 @@ const themeScript = `
 })();
 `;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${manrope.variable} font-sans bg-primary text-text-primary antialiased`}
       >
         <ThemeProvider>
-          <AnalyticsProvider>
-            <AuthProvider>
-              <ToastProvider>
-                <FeatureFlagsProvider>
-                  <AppShell>{children}</AppShell>
-                  <RegisterSW />
-                  <ToastContainer />
-                  <FlagDebugPanel />
-                </FeatureFlagsProvider>
-              </ToastProvider>
-            </AuthProvider>
-          </AnalyticsProvider>
+          <QueryProvider>
+            <AnalyticsProvider>
+              <AuthProvider>
+                <ToastProvider>
+                  <FeatureFlagsProvider>
+                    <AppShell>{children}</AppShell>
+                    <RegisterSW />
+                    <ToastContainer />
+                    <FlagDebugPanel />
+                  </FeatureFlagsProvider>
+                </ToastProvider>
+              </AuthProvider>
+            </AnalyticsProvider>
+          </QueryProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { StrKey } from '@stellar/stellar-sdk';
-import { AuthService } from '../services/auth.service';
+import { AuthService, parseAuthChallenge } from '../services/auth.service';
 import { authMiddleware } from '../middleware/auth.middleware';
 import { AuthRequest } from '../services/auth.service';
 import { RATE_LIMIT_CONFIG } from '../config/rateLimit';
 import { createIpRateLimiter } from '../lib/rateLimit';
+import { appLogger } from '../middleware/logger';
+import { isAppError } from '../errors/errorCodes';
 
 const authLimiter = createIpRateLimiter(RATE_LIMIT_CONFIG.auth);
 const refreshLimiter = createIpRateLimiter(RATE_LIMIT_CONFIG.authRefresh);
@@ -34,7 +36,12 @@ router.post('/challenge', authLimiter, async (req, res) => {
   try {
     const { walletAddress } = challengeSchema.parse(req.body);
     const challenge = await AuthService.generateChallenge(walletAddress);
-    res.json({ challenge });
+    const metadata = parseAuthChallenge(challenge);
+    res.json(
+      metadata
+        ? { challenge, nonce: metadata.nonce, network: metadata.network }
+        : { challenge },
+    );
   } catch (err: unknown) {
     const { status, error } = handleAuthError(err, false);
     res.status(status).json({ error });
@@ -45,13 +52,18 @@ const verifySchema = z.object({
   walletAddress: z.string().refine((val: string) => StrKey.isValidEd25519PublicKey(val), {
     message: 'Invalid Stellar public key',
   }),
-  signedChallenge: z.string(),
+  signedChallenge: z.string().min(1),
+  nonce: z.string().trim().min(1).max(128).optional(),
+  network: z.enum(['mainnet', 'testnet']).optional(),
 });
 
 router.post('/verify', authLimiter, async (req, res) => {
   try {
-    const { walletAddress, signedChallenge } = verifySchema.parse(req.body);
-    const token = await AuthService.verifySignatureAndIssueJWT(walletAddress, signedChallenge);
+    const { walletAddress, signedChallenge, nonce, network } = verifySchema.parse(req.body);
+    const token = await AuthService.verifySignatureAndIssueJWT(walletAddress, signedChallenge, {
+      nonce,
+      network,
+    });
     res.json({ token });
   } catch (err: unknown) {
     const { status, error } = handleAuthError(err, true);
@@ -69,6 +81,33 @@ router.post('/logout', authMiddleware, async (req: AuthRequest, res) => {
     res.json({ message: 'Logged out successfully' });
   } catch (_err: unknown) { // eslint-disable-line @typescript-eslint/no-unused-vars
     res.status(500).json({ error: 'Logout failed' });
+  }
+});
+
+router.post('/sessions/revoke-all', authMiddleware, authLimiter, async (req: AuthRequest, res) => {
+  const walletAddress = req.user?.walletAddress?.trim();
+  if (!walletAddress) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+
+  try {
+    const tokenVersion = await AuthService.revokeAllSessions(walletAddress);
+    appLogger.info(
+      { audit: true, eventType: 'PARTICIPANT_SESSIONS_REVOKED' },
+      'Participant revoked all active sessions',
+    );
+    res.json({
+      message: 'All sessions revoked successfully',
+      tokenVersion,
+      revokedAt: new Date().toISOString(),
+    });
+  } catch (err: unknown) {
+    if (isAppError(err)) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(503).json({ error: 'Session revocation failed' });
   }
 });
 

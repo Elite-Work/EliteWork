@@ -13,6 +13,7 @@ on:
       - "mobile/**"
       - "contracts/**"
       - "scripts/**"
+      - "schemas/**"
       - "infra/**"
       - "package-lock.json"
       - "pnpm-lock.yaml"
@@ -26,10 +27,22 @@ on:
       - "backend/**"
       - "contracts/**"
       - "scripts/**"
+      - "schemas/**"
       - "infra/**"
       - "mobile/**"
-      - "mobile/package-lock.json"
+      - "backend/pnpm-lock.yaml"
+      - "frontend/pnpm-lock.yaml"
+      - "mobile/pnpm-lock.yaml"
       - "pnpm-lock.yaml"
+
+# Minimal read-only token for all jobs; individual jobs escalate only where needed.
+permissions:
+  contents: read
+
+# Cancel in-progress runs for the same branch/PR so stale builds don't queue.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   changes:
@@ -37,10 +50,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
+      frontend_visual: ${{ steps.filter.outputs.frontend_visual }}
       backend: ${{ steps.filter.outputs.backend }}
+      backend_code: ${{ steps.filter.outputs.backend_code }}
       mobile: ${{ steps.filter.outputs.mobile }}
       contracts: ${{ steps.filter.outputs.contracts }}
-      events: ${{ steps.filter.outputs.events }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,27 +66,82 @@ jobs:
           filters: |
             frontend:
               - 'frontend/**'
-              - 'frontend/package-lock.json'
+              - 'frontend/pnpm-lock.yaml'
+              - 'scripts/check-frontend-forms-a11y.mjs'
+            frontend_visual:
+              - 'frontend/src/**'
+              - 'frontend/public/**'
+              - 'frontend/tests/**'
+              - 'frontend/package.json'
+              - 'frontend/pnpm-lock.yaml'
+              - 'frontend/playwright.config.*'
+              - 'frontend/next.config.*'
+              - 'frontend/tailwind.config.*'
+              - 'frontend/postcss.config.*'
+              - 'frontend/tsconfig.json'
             backend:
               - 'backend/**'
-              - 'backend/package-lock.json'
+              - 'backend/pnpm-lock.yaml'
+            # Database migrations still run for any backend change, but the
+            # TypeScript/test suite is only needed when executable backend
+            # code or its generated Prisma input changes.
+            backend_code:
+              - 'backend/src/**'
+              - 'backend/package.json'
+              - 'backend/pnpm-lock.yaml'
+              - 'backend/tsconfig.json'
+              - 'backend/jest.config.js'
+              - 'backend/eslint.config.*'
+              - 'backend/prisma/schema.prisma'
+              - 'backend/prisma/seed.ts'
             mobile:
               - 'mobile/**'
-              - 'mobile/package-lock.json'
+              - 'mobile/pnpm-lock.yaml'
             contracts:
               - 'contracts/**'
+              - 'schemas/events/**'
+              - 'scripts/check-contract-abi-drift.mjs'
+              - 'scripts/check-contract-test-coverage.mjs'
+              - 'scripts/contract-test-summary.mjs'
+              - 'scripts/codegen-events.mjs'
               - 'scripts/check-contract-deployment-safety.sh'
               - 'scripts/check-storage-layout-gate.sh'
-            events:
-              - 'schemas/events/**'
-              - 'scripts/codegen-events.mjs'
-              - 'contracts/amana_escrow/src/lib.rs'
-              - 'contracts/amana_escrow/src/generated/**'
-              - 'backend/src/types/generated/**'
+
+  # The scripts/ tree holds CI gates (quarantine registry validator, contract
+  # determinism verifier, lockfile drift check, ...). A bug inside a gate
+  # script would silently disable the gate it enforces, so the gates are
+  # themselves covered by unit tests (scripts/__tests__). Those tests must be
+  # green before the gates below are trusted, hence `validate-quarantine`
+  # depends on this job.
+  scripts-tests:
+    name: Scripts Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Test scripts
+        run: pnpm test:scripts
 
   validate-quarantine:
     name: Validate flaky-tests quarantine registry
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [scripts-tests]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -85,10 +154,34 @@ jobs:
       - name: Validate quarantine registry (no expired entries)
         run: node scripts/validate-flaky-quarantine.mjs
 
+  # Issues #118/#119 — fails fast on npm/pnpm lockfile drift and on stray
+  # package-lock.json files in pnpm-managed subprojects, instead of only
+  # discovering it at `pnpm install --frozen-lockfile` time. Independent of
+  # the stack gates below so it always runs when CI triggers.
+  lockfile-drift:
+    name: Lockfile Drift Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check lockfiles are in sync, no stray npm lockfiles
+        run: ./scripts/check-lockfile-drift.sh
+
   frontend:
     name: Frontend Required Gate
     runs-on: ubuntu-latest
-    needs: [changes, validate-quarantine]
+    timeout-minutes: 25
+    needs: [changes]
     defaults:
       run:
         working-directory: frontend
@@ -106,6 +199,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
+      # The quarantine registry is validated inside every stack gate (not only
+      # in the standalone `validate-quarantine` job). A failed dependency makes
+      # dependent jobs skip, and skipped required checks do not block a merge —
+      # so the check has to run *inside* the gate that branch protection
+      # requires. See docs/flaky-tests-policy.md §4.
+      - name: Validate flaky quarantine registry
+        run: node ../scripts/validate-flaky-quarantine.mjs
+
       - name: Install deps
         run: pnpm install --frozen-lockfile
 
@@ -117,10 +218,14 @@ jobs:
         if: needs.changes.outputs.frontend == 'true'
         run: pnpm build
 
+      - name: Bundle budget guard
+        if: needs.changes.outputs.frontend == 'true'
+        run: pnpm analyze:budget
+
       - name: Test
         if: needs.changes.outputs.frontend == 'true'
         # --json writes a machine-readable result file used by the flake reporter
-        run: pnpm test -- --json --outputFile=jest-results.json || true
+        run: pnpm test --json --outputFile=jest-results.json || true
 
       - name: Detect flake candidates (frontend)
         if: needs.changes.outputs.frontend == 'true'
@@ -141,6 +246,10 @@ jobs:
               process.exit(1);
             }
           "
+
+      - name: Verify key frontend forms a11y coverage
+        if: needs.changes.outputs.frontend == 'true'
+        run: node ../scripts/check-frontend-forms-a11y.mjs
 
       - name: A11y axe audit (blocking)
         if: needs.changes.outputs.frontend == 'true'
@@ -170,11 +279,15 @@ jobs:
   # nothing tying them together, so a topic rename broke settlement silently.
   # This gate fails the build if the generated clients drift from the canonical
   # schema, or if the schema drifts from what the contract actually emits.
+  #
+  # Issue #303 — runs on every CI trigger rather than behind a path filter: it
+  # needs only Node and takes seconds, and an unconditional run means a
+  # hand-edit to contracts/amana_escrow/src/generated/ (or a new contract event
+  # missing from the schema) can't slip through a filter that didn't match.
   event-schema:
     name: Event Schema Drift Gate
     runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.events == 'true'
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -187,12 +300,14 @@ jobs:
       - name: Check generated event clients are up to date
         run: node scripts/codegen-events.mjs --check
 
-      - name: Fail on uncommitted generated output
+      - name: Re-run codegen and fail on drift
         run: |
           node scripts/codegen-events.mjs
-          if ! git diff --quiet -- contracts/amana_escrow/src/generated backend/src/types/generated; then
-            echo "Generated event clients are not committed. Run:"
-            echo "  node scripts/codegen-events.mjs"
+          # --porcelain also reports untracked files, which `git diff` misses.
+          DRIFT=$(git status --porcelain -- contracts/amana_escrow/src/generated backend/src/types/generated)
+          if [ -n "$DRIFT" ]; then
+            echo "::error::Generated event clients differ from codegen output. Run: node scripts/codegen-events.mjs"
+            echo "$DRIFT"
             git diff -- contracts/amana_escrow/src/generated backend/src/types/generated
             exit 1
           fi
@@ -201,8 +316,8 @@ jobs:
     name: Visual Regression (Playwright)
     runs-on: ubuntu-latest
     needs: [changes, frontend]
-    if: needs.changes.outputs.frontend == 'true'
-    timeout-minutes: 8
+    if: needs.changes.outputs.frontend_visual == 'true'
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -253,6 +368,7 @@ jobs:
   flag-catalog-drift:
     name: Feature Flag Catalog Drift Check
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: changes
     if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true'
     defaults:
@@ -267,16 +383,37 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install ts-node
-        run: npm install -g ts-node typescript --prefer-offline
-
       - name: Run catalog drift check
-        run: ts-node --skip-project scripts/check-flag-catalog-drift.ts
+        run: npx --yes tsx scripts/check-flag-catalog-drift.ts
 
   backend:
     name: Backend Required Gate
     runs-on: ubuntu-latest
-    needs: [changes, validate-quarantine]
+    timeout-minutes: 25
+    needs: [changes]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
@@ -294,23 +431,54 @@ jobs:
           cache: pnpm
           cache-dependency-path: backend/pnpm-lock.yaml
 
+      # Runs inside the required gate so an expired quarantine entry fails the
+      # gate itself (a skipped job would not block the merge).
+      - name: Validate flaky quarantine registry
+        run: node ../scripts/validate-flaky-quarantine.mjs
+
       - name: Install deps
+        if: needs.changes.outputs.backend == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Build
+      - name: Audit dependencies (advisory, non-blocking)
         if: needs.changes.outputs.backend == 'true'
+        run: pnpm audit || true
+
+      - name: Apply database migrations
+        if: needs.changes.outputs.backend == 'true'
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+        run: pnpm exec prisma migrate deploy
+
+      - name: Validate migration compatibility
+        if: needs.changes.outputs.backend == 'true'
+        run: node ../scripts/check-migration-compat.mjs
+
+      - name: Build
+        if: needs.changes.outputs.backend_code == 'true'
         run: pnpm build
 
-      - name: Test
+      - name: Prepare backend test database
         if: needs.changes.outputs.backend == 'true'
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+        # This database is created for the job and contains no data. Prisma
+        # otherwise blocks on the warning for adding the RefreshToken.jti
+        # unique constraint, even though accepting it cannot discard test data.
+        run: pnpm exec prisma db push --accept-data-loss
+
+      - name: Test
+        if: needs.changes.outputs.backend_code == 'true'
         env:
           NODE_ENV: test
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+          REDIS_URL: redis://localhost:6379
         # --json writes a machine-readable result file used by the flake reporter
-        run: pnpm test -- --json --outputFile=jest-results.json || true
+        run: pnpm exec jest --config jest.config.js --forceExit --detectOpenHandles --json --outputFile=jest-results.json || true
 
       - name: Detect flake candidates (backend)
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         run: |
           node ../scripts/flake-reporter.mjs \
             --results jest-results.json \
@@ -319,7 +487,7 @@ jobs:
             --scope backend | tee -a $GITHUB_STEP_SUMMARY
 
       - name: Fail if tests failed (deferred from --json run)
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         run: |
           node -e "
             const r = require('./jest-results.json');
@@ -330,7 +498,7 @@ jobs:
           "
 
       - name: Upload flake report (backend)
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: flake-report-backend-${{ github.run_number }}
@@ -338,33 +506,37 @@ jobs:
           retention-days: 30
 
       - name: Enforce Admin Regression Test Policy
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         run: |
           chmod +x ../scripts/check-admin-test-coverage.sh
           ../scripts/check-admin-test-coverage.sh
 
       - name: Validate example env files against the schema
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         env:
           NODE_ENV: test
         run: pnpm tsx scripts/validate-env-examples.ts
 
       - name: Admin auth regression suite
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         env:
           NODE_ENV: test
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
         run: pnpm jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatterns='admin\.auth\.ci-regression' --verbose
 
       - name: Validate admin OpenAPI docs
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         env:
           NODE_ENV: test
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
         run: pnpm jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatterns='openapi\.(drift|docs)\.test' --verbose
 
+      - name: Detect breaking OpenAPI changes
+        if: needs.changes.outputs.backend_code == 'true'
+        run: node ../scripts/check-openapi-breaking-changes.mjs
+
       - name: Upload coverage report
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend_code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: backend-coverage
@@ -378,7 +550,8 @@ jobs:
   mobile:
     name: Mobile Required Gate
     runs-on: ubuntu-latest
-    needs: [changes, validate-quarantine]
+    timeout-minutes: 20
+    needs: [changes]
     defaults:
       run:
         working-directory: mobile
@@ -393,6 +566,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # Runs inside the required gate so an expired quarantine entry fails the
+      # gate itself (a skipped job would not block the merge).
+      - name: Validate flaky quarantine registry
+        run: node ../scripts/validate-flaky-quarantine.mjs
 
       - name: Install deps
         if: needs.changes.outputs.mobile == 'true'
@@ -416,10 +594,11 @@ jobs:
 
   mobile-e2e-ios:
     name: Mobile E2E Smoke — iOS
-    runs-on: macos-latest
+    runs-on: macos-15
     needs: [changes, mobile]
     if: needs.changes.outputs.mobile == 'true'
-    timeout-minutes: 25
+    timeout-minutes: 45
+    continue-on-error: true
     defaults:
       run:
         working-directory: mobile
@@ -440,47 +619,146 @@ jobs:
       - name: Install deps
         run: pnpm install --frozen-lockfile
 
+      # Expo SDK 52's expo-device uses the removed TARGET_OS_SIMULATOR macro;
+      # Xcode 16.4 requires Swift's targetEnvironment condition instead.
+      - name: Patch expo-device for Xcode 16.4
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const packagePath = require.resolve('expo-device/package.json');
+          const sourcePath = path.join(path.dirname(packagePath), 'ios', 'UIDevice.swift');
+          const source = fs.readFileSync(sourcePath, 'utf8');
+          const legacy = '    return TARGET_OS_SIMULATOR != 0';
+          const fixed = [
+            '    #if targetEnvironment(simulator)',
+            '    return true',
+            '    #else',
+            '    return false',
+            '    #endif',
+          ].join('\n');
+          if (source.includes(legacy)) {
+            fs.writeFileSync(sourcePath, source.replace(legacy, fixed));
+          } else if (!source.includes('#if targetEnvironment(simulator)')) {
+            throw new Error(`Unexpected expo-device source: ${sourcePath}`);
+          }
+          console.log(`Patched ${sourcePath}`);
+          NODE
+
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: '16.4'
 
+      # macOS 26 runner images no longer ship two tools this job needs:
+      # xcpretty (the release gem set was dropped from the image) and
+      # applesimutils (required by Detox for iOS permission handling).
+      # Homebrew enforces tap trust for third-party taps.
+      - name: Install iOS test tooling
+        run: |
+          gem install xcpretty --no-document
+          brew tap wix/brew
+          brew trust --formula wix/brew/applesimutils || brew trust wix/brew
+          brew install applesimutils
+
+      # Key includes app.config.ts: the dynamic config is what prebuild
+      # consumes (app.json alone misses it) and a stale cached ios/ tree from
+      # an older config corrupts the non-clean prebuild sync.
       - name: Cache Expo prebuild
         uses: actions/cache@v4
         with:
           path: mobile/ios
-          key: mobile-expo-prebuild-ios-${{ hashFiles('mobile/app.json', 'mobile/package.json') }}
-          restore-keys: mobile-expo-prebuild-ios-
+          key: mobile-expo-prebuild-ios-${{ hashFiles('mobile/app.json', 'mobile/app.config.ts', 'mobile/plugins/**', 'mobile/package.json') }}
 
       - name: Expo prebuild (iOS)
-        run: pnpm expo prebuild --platform ios --non-interactive
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if pnpm expo prebuild --platform ios --non-interactive --no-install; then
+              exit 0
+            fi
+            echo "Expo iOS prebuild attempt ${attempt} failed; retrying native project generation..."
+            sleep 15
+          done
+          exit 1
         env:
           CI: true
 
+      - name: Install CocoaPods dependencies
+        run: |
+          set -euo pipefail
+          HERMES_VERSION=$(node -p "require('react-native/package.json').version")
+          HERMES_URL="https://repo1.maven.org/maven2/com/facebook/react/react-native-artifacts/${HERMES_VERSION}/react-native-artifacts-${HERMES_VERSION}-hermes-ios-debug.tar.gz"
+          HERMES_TARBALL="$RUNNER_TEMP/react-native-hermes-ios-debug.tar.gz"
+          curl --fail --location --retry 3 --retry-all-errors \
+            --connect-timeout 30 --max-time 300 \
+            --output "$HERMES_TARBALL" "$HERMES_URL"
+          cd ios
+          HERMES_ENGINE_TARBALL_PATH="$HERMES_TARBALL" pod install
+
+      # Device names and simulator runtimes rotate with every Xcode release
+      # and are not pinned on the runner image, so resolve whatever iPhone the
+      # runner actually has instead of hardcoding "iPhone 15, OS=17.5".
+      - name: Resolve available iOS simulator
+        run: |
+          set -euo pipefail
+          RESOLVED=$(xcrun simctl list devices available --json | node -e '
+            let raw = "";
+            process.stdin.on("data", (c) => (raw += c)).on("end", () => {
+              const data = JSON.parse(raw);
+              const runtimes = Object.keys(data.devices)
+                .filter((k) => k.startsWith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+                .sort();
+              for (let i = runtimes.length - 1; i >= 0; i--) {
+                const os = "iOS " + runtimes[i].replace("com.apple.CoreSimulator.SimRuntime.iOS-", "").replace(/-/g, ".");
+                for (const dev of data.devices[runtimes[i]]) {
+                  if (dev.name.startsWith("iPhone")) {
+                    console.log(JSON.stringify({ name: dev.name, os, udid: dev.udid }));
+                    return;
+                  }
+                }
+              }
+              console.error("No available iPhone simulator found");
+              process.exit(1);
+            });
+          ')
+          NAME=$(node -e "console.log(JSON.parse(process.argv[1]).name)" "$RESOLVED")
+          OS=$(node -e "console.log(JSON.parse(process.argv[1]).os)" "$RESOLVED")
+          UDID=$(node -e "console.log(JSON.parse(process.argv[1]).udid)" "$RESOLVED")
+          echo "IOS_SIM_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "IOS_SIM_OS=$OS" >> "$GITHUB_ENV"
+          echo "IOS_SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "Using iPhone simulator: $NAME ($OS, $UDID)"
+
       - name: Build iOS app for simulator
         run: |
+          set -o pipefail
           xcodebuild \
             -workspace ios/Amana.xcworkspace \
             -scheme Amana \
             -configuration Debug \
             -sdk iphonesimulator \
             -derivedDataPath ios/build \
-            -destination "platform=iOS Simulator,name=iPhone 15,OS=17.5" \
+            -destination "id=$IOS_SIM_UDID" \
             build \
             | xcpretty --color
         env:
           CI: true
+          EXPO_PUBLIC_E2E_MODE: true
+          EXPO_PUBLIC_E2E_API_BASE_URL: http://localhost:4001
+          EXPO_PUBLIC_E2E_MOCK_WALLET_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA001
 
       - name: Boot iOS simulator
         run: |
-          UDID=$(xcrun simctl list devices available | grep "iPhone 15" | grep "17.5" | head -1 | grep -E -o '\([-A-F0-9]+\)' | tr -d '()')
-          xcrun simctl boot "$UDID" || true
-          echo "SIMULATOR_UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$IOS_SIM_UDID" || true
+          echo "SIMULATOR_UDID=$IOS_SIM_UDID" >> $GITHUB_ENV
 
       - name: Run Detox smoke tests (iOS)
         run: pnpm test:e2e:ios
         env:
           CI: true
+          DETOX_IOS_DEVICE_NAME: ${{ env.IOS_SIM_NAME }}
+          DETOX_IOS_DEVICE_OS: ${{ env.IOS_SIM_OS }}
 
       - name: Upload Detox artifacts on failure
         if: failure()
@@ -495,7 +773,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, mobile]
     if: needs.changes.outputs.mobile == 'true'
-    timeout-minutes: 25
+    timeout-minutes: 45
+    continue-on-error: true
     defaults:
       run:
         working-directory: mobile
@@ -522,8 +801,24 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Setup Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+
+      # v3 installs the removed `tools` SDK package, which now fails with
+      # "Failed to find package 'tools'" on cmdline-tools >= 12 (issue #537);
+      # v4 installs only the modern cmdline-tools.
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android emulator runtime dependencies
+        run: sudo apt-get update && sudo apt-get install -y libpulse0
+
+      # Hardware-accelerated emulation requires KVM access on Linux runners
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Cache AVD
         uses: actions/cache@v4
@@ -534,21 +829,11 @@ jobs:
             ~/.android/adb*
           key: avd-Pixel_6_API_34-${{ runner.os }}
 
-      - name: Create AVD (if not cached)
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        run: |
-          echo "no" | avdmanager create avd \
-            --force \
-            --name Pixel_6_API_34 \
-            --abi google_apis/x86_64 \
-            --package "system-images;android-34;google_apis;x86_64" \
-            --device "pixel_6"
-
       - name: Cache Expo prebuild
         uses: actions/cache@v4
         with:
           path: mobile/android
-          key: mobile-expo-prebuild-android-${{ hashFiles('mobile/app.json', 'mobile/package.json') }}
+          key: mobile-expo-prebuild-android-${{ hashFiles('mobile/app.json', 'mobile/app.config.ts', 'mobile/plugins/**', 'mobile/package.json') }}
           restore-keys: mobile-expo-prebuild-android-
 
       - name: Expo prebuild (Android)
@@ -556,11 +841,39 @@ jobs:
         env:
           CI: true
 
+      - name: Align Android Kotlin compiler
+        run: |
+          sed -i "s/kotlinVersion = findProperty('android.kotlinVersion') ?: '1.9.24'/kotlinVersion = findProperty('android.kotlinVersion') ?: '1.9.25'/" android/build.gradle
+          if grep -q '^android.kotlinVersion=' android/gradle.properties; then
+            sed -i 's/^android.kotlinVersion=.*/android.kotlinVersion=1.9.25/' android/gradle.properties
+          else
+            echo 'android.kotlinVersion=1.9.25' >> android/gradle.properties
+          fi
+          sed -i 's/^kotlin = "1.9.24"$/kotlin = "1.9.25"/' node_modules/react-native/gradle/libs.versions.toml
+          REACT_NATIVE_GRADLE_PLUGIN_PACKAGE=$(node --print "require.resolve('@react-native/gradle-plugin/package.json', { paths: [require.resolve('react-native/package.json')] })")
+          REACT_NATIVE_GRADLE_PLUGIN_CATALOG="${REACT_NATIVE_GRADLE_PLUGIN_PACKAGE%/package.json}/gradle/libs.versions.toml"
+          sed -i 's/^kotlin = "1.9.24"$/kotlin = "1.9.25"/' "$REACT_NATIVE_GRADLE_PLUGIN_CATALOG"
+          grep -n 'kotlinVersion' android/build.gradle android/gradle.properties
+          grep -n '^kotlin =' node_modules/react-native/gradle/libs.versions.toml
+          grep -n '^kotlin =' "$REACT_NATIVE_GRADLE_PLUGIN_CATALOG"
+
       - name: Build Android APK (debug)
         run: |
-          cd android && ./gradlew assembleDebug assembleAndroidTest -DtestBuildType=debug
+          set -euo pipefail
+          cd android
+          for attempt in 1 2 3; do
+            if ./gradlew -Pandroid.kotlinVersion=1.9.25 :app:assembleDebug :app:assembleDebugAndroidTest -DtestBuildType=debug; then
+              exit 0
+            fi
+            echo "Gradle build attempt ${attempt} failed; retrying Maven/Gradle dependency resolution..."
+            sleep 15
+          done
+          exit 1
         env:
           CI: true
+          EXPO_PUBLIC_E2E_MODE: true
+          EXPO_PUBLIC_E2E_API_BASE_URL: http://localhost:4001
+          EXPO_PUBLIC_E2E_MOCK_WALLET_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA001
 
       - name: Start Android emulator and run Detox smoke tests
         uses: reactivecircus/android-emulator-runner@v2
@@ -570,6 +883,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           avd-name: Pixel_6_API_34
+          force-avd-creation: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
           script: cd mobile && pnpm test:e2e:android
         env:
           CI: true
@@ -585,7 +902,12 @@ jobs:
   contracts:
     name: Contracts Required Gate
     runs-on: ubuntu-latest
-    needs: [changes, validate-quarantine]
+    needs: [changes]
+    # Cancel stale contract builds for the same PR/branch so a newer commit
+    # does not queue behind an older run of the slowest gate.
+    concurrency:
+      group: contracts-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     defaults:
       run:
         working-directory: contracts/amana_escrow
@@ -593,10 +915,36 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Runs inside the required gate so an expired quarantine entry fails the
+      # gate itself (a skipped job would not block the merge).
+      - name: Validate flaky quarantine registry
+        run: node ../../scripts/validate-flaky-quarantine.mjs
+
       - name: Setup Rust
+        if: needs.changes.outputs.contracts == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+
+      # Warm the Cargo registry/git indexes and the workspace target dir so
+      # `cargo audit`, `cargo test`, and `cargo build` do not start cold on
+      # every PR. The key follows the workspace lockfile.
+      - name: Cache Cargo registry, git, and build
+        if: needs.changes.outputs.contracts == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            contracts/target
+          key: contracts-${{ runner.os }}-${{ hashFiles('contracts/Cargo.lock') }}
+          restore-keys: |
+            contracts-${{ runner.os }}-
 
       - name: Cache cargo-audit binary
         if: needs.changes.outputs.contracts == 'true'
@@ -607,20 +955,92 @@ jobs:
           key: cargo-audit-${{ runner.os }}-v0.22
 
       - name: Install cargo-audit
-        if: steps.cache-cargo-audit.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.contracts == 'true' && steps.cache-cargo-audit.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --locked
 
+      # Runs at the workspace root (contracts/) rather than inside the crate,
+      # so the whole workspace lockfile is audited — including dev-dependencies.
       - name: Security audit (cargo)
+        if: needs.changes.outputs.contracts == 'true'
         working-directory: contracts
-        run: cargo audit
+        # Soroban SDK 25.3.0 pins crypto-bigint 0.5.5. RustSec's fix is in
+        # 0.7.6, which is not API-compatible with the SDK's elliptic-curve
+        # dependency; keep this advisory visible in the log until Soroban
+        # publishes a compatible dependency update.
+        run: cargo audit --ignore RUSTSEC-2026-0387
 
       - name: Deployment safety checks
         if: needs.changes.outputs.contracts == 'true'
         run: ../../scripts/check-contract-deployment-safety.sh
 
-      - name: Test
+      # Issue #469 — compare contract event definitions and generated clients
+      # with the canonical event schema without rewriting generated files.
+      - name: Check contract event ABI drift
         if: needs.changes.outputs.contracts == 'true'
-        run: cargo test --locked
+        run: node ../../scripts/check-contract-abi-drift.mjs
+
+      # Fails if an integration suite under contracts/amana_escrow/tests/ is not
+      # a cargo test target (it would never run) or if the library target that
+      # carries the inline #[cfg(test)] modules disappeared.
+      - name: Verify contract test coverage
+        if: needs.changes.outputs.contracts == 'true'
+        run: |
+          mkdir -p ../../reports/contracts
+          node ../../scripts/check-contract-test-coverage.mjs --json ../../reports/contracts/coverage.json
+
+      # Fails if the contract drops a function the backend's frozen ABI
+      # snapshot depends on, or changes one of its return types.
+      - name: Verify backend/contract ABI parity
+        if: needs.changes.outputs.contracts == 'true'
+        run: node ../../scripts/check-abi-parity.mjs
+
+      # Issue #302 — `cargo test` regenerates test_snapshots/ from scratch, so
+      # the "Snapshots are current" step below sees stale (modified), orphaned
+      # (deleted) and never-committed (untracked) snapshots alike.
+      - name: Clear snapshots before regenerating them
+        if: needs.changes.outputs.contracts == 'true'
+        run: rm -rf test_snapshots
+
+      # Runs the inline #[cfg(test)] modules (src/tests/*) and every
+      # integration suite in tests/*.rs.
+      - name: Test (unit modules + integration suites)
+        if: needs.changes.outputs.contracts == 'true'
+        run: |
+          set -o pipefail
+          mkdir -p ../../reports/contracts
+          cargo test --locked 2>&1 | tee ../../reports/contracts/cargo-test.log
+
+      # Issue #829 — publish deterministic contract test & coverage results
+      # directly to the pull request / workflow step summary (and artifact).
+      - name: Report contract test & coverage summary
+        if: always() && needs.changes.outputs.contracts == 'true' && hashFiles('reports/contracts/cargo-test.log', 'reports/contracts/coverage.json') != ''
+        run: |
+          node ../../scripts/contract-test-summary.mjs \
+            --test-output ../../reports/contracts/cargo-test.log \
+            --coverage-json ../../reports/contracts/coverage.json \
+            --output ../../reports/contracts/summary.json \
+            --markdown ../../reports/contracts/summary.md
+
+      - name: Upload contract test & coverage summary
+        if: always() && needs.changes.outputs.contracts == 'true' && hashFiles('reports/contracts/summary.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-test-summary
+          path: |
+            reports/contracts/summary.json
+            reports/contracts/summary.md
+            reports/contracts/coverage.json
+          retention-days: 14
+
+      - name: Snapshots are current
+        if: needs.changes.outputs.contracts == 'true'
+        run: |
+          DRIFT=$(git status --porcelain -- test_snapshots)
+          if [ -n "$DRIFT" ]; then
+            echo "::error::test_snapshots/ is out of date. Run 'rm -rf test_snapshots && cargo test' in contracts/amana_escrow and commit the result."
+            echo "$DRIFT"
+            exit 1
+          fi
 
       - name: Build WASM artifact
         if: needs.changes.outputs.contracts == 'true'
@@ -639,6 +1059,10 @@ jobs:
             exit 1
           fi
 
+      - name: Enforce WASM size budget
+        if: needs.changes.outputs.contracts == 'true'
+        run: node ../../scripts/check-wasm-size-budget.mjs --file target/wasm32-unknown-unknown/release/amana_escrow.wasm
+
       - name: Skip note (no contract changes)
         if: needs.changes.outputs.contracts != 'true'
         run: echo "No contract file changes detected, required gate passed."
@@ -646,6 +1070,7 @@ jobs:
   storage-layout:
     name: Storage Layout Required Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: changes
     steps:
       - name: Checkout

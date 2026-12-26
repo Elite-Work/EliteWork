@@ -18,6 +18,8 @@ const mockIsValidEd25519PublicKey: jest.Mock = jest.fn();
 class MockTokenExpiredError extends Error {}
 class MockJsonWebTokenError extends Error {}
 
+jest.mock('../../lib/redis', () => ({ redis: mockRedis }));
+
 jest.mock(
   'ioredis',
   () => jest.fn().mockImplementation(() => mockRedis),
@@ -47,11 +49,13 @@ jest.mock('../user.service', () => ({
   findOrCreateUser: jest.fn(),
 }));
 
-const { AuthService } = require('../auth.service');
+const { AuthService, formatAuthChallenge } = require('../auth.service');
 
 describe('AuthService challenge/verify flow', () => {
   const walletAddress = 'GBZXN7PIRZGNMHGA2Z7WQ3I5VL7QJ5Y5G5WMU4KJZ5R2LQ4ZV7K6ZJGN';
   const challengeKey = `challenge:${walletAddress.toLowerCase()}`;
+  const makeChallenge = (nonce = 'nonce-1234567890abcdef') =>
+    formatAuthChallenge(walletAddress, 'testnet', nonce);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -102,7 +106,8 @@ describe('AuthService challenge/verify flow', () => {
 
   it('verifies the signature, deletes the challenge, and signs an HS256 JWT with the expected claims', async () => {
     const issuedAtMs = 1_710_000_000_000;
-    mockRedis.get.mockResolvedValue('challenge-value');
+    const challenge = makeChallenge();
+    mockRedis.get.mockResolvedValue(challenge);
     jest.spyOn(Date, 'now').mockReturnValue(issuedAtMs);
     jest.spyOn(require('crypto'), 'randomUUID').mockReturnValue('123e4567-e89b-12d3-a456-426614174000');
 
@@ -113,7 +118,7 @@ describe('AuthService challenge/verify flow', () => {
     expect(mockRedis.del).toHaveBeenCalledWith(challengeKey);
     expect(mockFromPublicKey).toHaveBeenCalledWith(walletAddress);
     expect(mockVerifySignature).toHaveBeenCalledWith(
-      Buffer.from('challenge-value', 'utf8'),
+      Buffer.from(challenge, 'utf8'),
       Buffer.from('c2lnbmVkLWNoYWxsZW5nZQ', 'base64url'),
     );
     expect(findOrCreateUser).toHaveBeenCalledWith(walletAddress);
@@ -129,6 +134,7 @@ describe('AuthService challenge/verify flow', () => {
         iat: issuedAt,
         nbf: issuedAt,
         exp: issuedAt + 86_400,
+        tv: 0,
       },
       'jwt-secret',
       { algorithm: 'HS256' },
@@ -149,7 +155,7 @@ describe('AuthService challenge/verify flow', () => {
   });
 
   it('rejects invalid signatures and burns the challenge to block replay attempts', async () => {
-    mockRedis.get.mockResolvedValue('challenge-value');
+    mockRedis.get.mockResolvedValue(makeChallenge('nonce-invalid-signature'));
     mockVerifySignature.mockReturnValue(false);
 
     await expect(
@@ -165,7 +171,7 @@ describe('AuthService challenge/verify flow', () => {
 
   it('prevents replay by deleting a challenge after a successful verification', async () => {
     mockRedis.get
-      .mockResolvedValueOnce('challenge-value')
+      .mockResolvedValueOnce(makeChallenge('nonce-replay'))
       .mockResolvedValueOnce(null);
 
     await expect(
@@ -195,7 +201,7 @@ describe('AuthService challenge/verify flow', () => {
   });
 
   it('surfaces downstream user creation failures as infra errors', async () => {
-    mockRedis.get.mockResolvedValue('challenge-value');
+    mockRedis.get.mockResolvedValue(makeChallenge('nonce-user-failure'));
     (findOrCreateUser as jest.Mock).mockRejectedValue(new Error('database unavailable'));
 
     await expect(

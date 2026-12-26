@@ -1,4 +1,8 @@
-import { IPFSService, ServiceUnavailableError } from "../services/ipfs.service";
+import {
+    EvidenceStorageTimeoutError,
+    IPFSService,
+    ServiceUnavailableError,
+} from "../services/ipfs.service";
 import { __setPinataClientForTests, __resetPinataClient } from "../config/ipfs";
 import { __resetRetrySleepForTests, __setRetrySleepForTests } from "../lib/retry";
 
@@ -23,6 +27,7 @@ describe("IPFSService", () => {
         __resetPinataClient();
         __resetRetrySleepForTests();
         delete process.env.IPFS_UPLOAD_TIMEOUT_MS;
+        delete process.env.IPFS_UPLOAD_TOTAL_TIMEOUT_MS;
         delete process.env.IPFS_PINATA_CIRCUIT_FAILURE_THRESHOLD;
         delete process.env.IPFS_PINATA_CIRCUIT_COOLDOWN_MS;
     });
@@ -140,9 +145,50 @@ describe("IPFSService", () => {
             ).rejects.toBeInstanceOf(ServiceUnavailableError);
         });
 
+        it("reports which limit a timed-out upload hit and does not re-send it", async () => {
+            process.env.IPFS_UPLOAD_TIMEOUT_MS = "5";
+            mockPinFileToIPFS.mockImplementation(() => new Promise(() => undefined));
+
+            const error = await service
+                .uploadFile(Buffer.from("data"), "slow.mp4")
+                .catch((err) => err);
+
+            expect(error).toBeInstanceOf(EvidenceStorageTimeoutError);
+            expect(error).toMatchObject({
+                status: 503,
+                reason: "EVIDENCE_STORAGE_TIMEOUT",
+                operation: "upload",
+                timeoutMs: 5,
+                elapsedMs: expect.any(Number),
+            });
+            expect(mockPinFileToIPFS).toHaveBeenCalledTimes(1);
+        });
+
+        it("caps an attempt at the total budget when that is shorter", async () => {
+            process.env.IPFS_UPLOAD_TIMEOUT_MS = "60000";
+            process.env.IPFS_UPLOAD_TOTAL_TIMEOUT_MS = "20";
+            mockPinFileToIPFS.mockImplementation(() => new Promise(() => undefined));
+
+            const error = await service
+                .uploadFile(Buffer.from("data"), "slow.mp4")
+                .catch((err) => err);
+
+            expect(error).toBeInstanceOf(EvidenceStorageTimeoutError);
+            expect(error.timeoutMs).toBeLessThanOrEqual(20);
+        });
+
+        it("does not report an upstream error as a timeout", async () => {
+            mockPinFileToIPFS.mockRejectedValue({ response: { status: 400 } });
+
+            await expect(
+                service.uploadFile(Buffer.from("x"), "x.jpg")
+            ).rejects.not.toBeInstanceOf(EvidenceStorageTimeoutError);
+        });
+
         it("opens upload circuit after threshold failures", async () => {
             process.env.IPFS_PINATA_CIRCUIT_FAILURE_THRESHOLD = "1";
             process.env.IPFS_PINATA_CIRCUIT_COOLDOWN_MS = "60000";
+            service = new IPFSService();
             mockPinFileToIPFS.mockRejectedValue({ response: { status: 503 } });
 
             await expect(

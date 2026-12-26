@@ -109,6 +109,16 @@ export class AdminSessionService {
     return record;
   }
 
+  /** Revoke every registered device-bound session for a wallet. */
+  static async revokeAllForWallet(walletAddress: string): Promise<AdminSessionRecord[]> {
+    const sessions = await AdminSessionService.listForWallet(walletAddress);
+    for (const s of sessions) {
+      await redis.del(recordKey(s.jti));
+      await redis.srem(indexKey(walletAddress), s.jti);
+    }
+    return sessions;
+  }
+
   /**
    * Revoke every session for `walletAddress` that matches `deviceHash`
    * (normally exactly one). Returns the removed records.

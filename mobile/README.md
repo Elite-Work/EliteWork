@@ -46,6 +46,40 @@ accidental submission when the mobile device is offline.
   from SQLite while offline. Write paths (such as admin actions) are
   intentionally *not* queued and must wait until the device is back
   online.
+- **Cached trade details** — `tradeStore.fetchTrade()` saves each fresh
+  trade detail to SQLite. If the first load fails and a saved copy exists,
+  `TradeDetailScreen` renders that copy with `CachedTradeBanner`. While
+  offline the banner explains that saved details are shown. After NetInfo
+  reports reconnection, the banner changes to **“Saved trade details need
+  refresh”** and exposes a **Refresh** button. The banner stays visible
+  until a live fetch succeeds.
+
+## Evidence capture safety
+
+Before opening the capture prompt, `EvidenceCaptureScreen` checks free
+space with `expo-file-system` through
+`src/services/storage.service.ts`.
+
+- **Video** needs at least **100 MB** free; **photo** needs at least
+  **20 MB** free.
+- When free space is below the threshold, the screen shows a **Not enough
+  storage** alert with the required and available amounts, and does not
+  open capture.
+- If the device cannot report free space, the screen shows a **Storage
+  check failed** warning. The user can cancel or choose **Continue
+  anyway**.
+
+## Enlarged text
+
+Evidence capture, trade detail/dispute initiation, and dispute detail
+support OS font scaling. `src/hooks/useLargeTextLayout.ts` detects a font
+scale of `1.3` or higher. At large text sizes:
+
+- Headers and two-column rows stack vertically.
+- Media selectors and dispute-modal actions stack instead of sharing a row.
+- Dispute detail and the dispute modal scroll vertically.
+- Text stays uncapped (`allowFontScaling` remains enabled) and buttons keep
+  at least a 44-point touch target.
 
 ### Tests
 
@@ -99,7 +133,29 @@ Configure for your environment:
   to use the versioned backend lane; set empty to fall back to legacy aliases (deprecated).
   Admin and health endpoints are never versioned.
 - `EXPO_PUBLIC_STELLAR_NETWORK` – testnet or public network
+- `EXPO_PUBLIC_STELLAR_RPC_URL` – optional Soroban RPC used to submit signed transactions
+  (defaults to the public RPC for the selected network)
 - `EXPO_PUBLIC_PUSH_PROVIDER` – expo or firebase
+
+### Production Stellar configuration
+
+Development and E2E builds default to testnet. Production builds must set
+the public network explicitly:
+
+```bash
+EXPO_PUBLIC_STELLAR_NETWORK=public
+```
+
+`app.config.ts` treats `EAS_BUILD_PROFILE=production` (or a production
+`NODE_ENV` when no EAS profile is set) as a production build. It rejects a
+missing network, `testnet`, the testnet passphrase, any testnet RPC URL,
+and invalid RPC URLs before Expo can write native projects or a bundle.
+Preview and development EAS profiles can still use testnet for staging.
+
+As a second guard, `src/constants/stellar.ts` repeats the same check in a
+release bundle (`__DEV__ === false`) and fails fast instead of silently
+signing with testnet settings. `EXPO_PUBLIC_E2E_MODE=true` opts out for
+Detox builds.
 
 ### Run in development
 
@@ -118,6 +174,12 @@ Then select:
 ```bash
 npm run build
 ```
+
+Production builds fail closed if the Stellar network, RPC URL, or API URL
+would embed a testnet or insecure endpoint. Set
+`EXPO_PUBLIC_STELLAR_NETWORK=public` and a public `EXPO_PUBLIC_API_URL` in the
+production build environment. See
+[docs/production-build-security.md](docs/production-build-security.md).
 
 ### Type check
 

@@ -1,5 +1,13 @@
-import apiClient from './client';
+import apiClient, { buildApiUrl } from './client';
 import type { Trade, TradeListResult, TradeStatus } from '../types/trade';
+
+/**
+ * Absolute URL of a trade's receipt PDF (#501). Shown in the OS share sheet;
+ * the backend requires the caller's bearer token to actually download it.
+ */
+export function buildTradeReceiptUrl(tradeId: string): string {
+  return buildApiUrl(`/trades/${encodeURIComponent(tradeId)}/receipt`);
+}
 
 export const tradeApi = {
   async listTrades(params?: {
@@ -44,8 +52,15 @@ export const tradeApi = {
     return response.data;
   },
 
-  async initiateDispute(tradeId: string, reason: string): Promise<Trade> {
-    const response = await apiClient.post(`/trades/${tradeId}/dispute`, { reason });
+  async initiateDispute(
+    tradeId: string,
+    reason: string,
+    category = 'OTHER',
+  ): Promise<Trade> {
+    const response = await apiClient.post(`/trades/${tradeId}/dispute`, {
+      reason,
+      category,
+    });
     return response.data;
   },
 };

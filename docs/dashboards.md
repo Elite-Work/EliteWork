@@ -6,6 +6,11 @@ instead of everyone hand-building their own queries. Complements
 [METRICS.md](./METRICS.md) (frontend analytics event schema) — this covers
 backend/infra signals instead.
 
+To add or change a panel, follow
+[dashboards-contributing.md](./dashboards-contributing.md) — it covers the
+provisioning rules (stable `uid`, datasource variable), the local Grafana +
+Prometheus test setup, and the review checklist.
+
 ## Files
 
 - [`infra/grafana/dashboards/golden-signals.json`](../infra/grafana/dashboards/golden-signals.json)
@@ -39,8 +44,13 @@ backend/infra signals instead.
 | Stellar transaction error rate | Errors | `stellar_transaction_submissions_total` (`backend/src/lib/metrics.ts`) |
 | Soroban RPC health | Errors/Latency | `soroban_rpc_health_checks_total`, `soroban_rpc_health_check_duration_ms` |
 | Database saturation | Saturation | `pg_stat_activity_count` / `pg_settings_max_connections` |
+| Database replication lag vs. trade-write volume | Latency / Saturation | `db:replication_lag_seconds:max`, `db:trade_write_rate:rate5m`, `db:replication_lag_per_trade_write:ratio5m` (`infra/prometheus/db-replication-lag-rules.yml`, `backend/src/lib/metrics.ts`) |
 | Job queue depth | Saturation | `redis_key_length_total{key=~"bull:.*:wait"}` |
+| Redis token-revocation eviction pressure | Saturation / Security | `redis:memory_utilization:ratio`, `redis:evicted_keys:rate5m`, `redis:token_revocation_pressure_events:rate5m` (`infra/prometheus/redis-token-revocation-eviction-rules.yml`, `backend/src/lib/metrics.ts`) |
 | Stellar RPC call duration p95 by method | Latency | `stellar_rpc_duration_ms` |
+| Path-payment quote success & slippage rejection rates | Errors / Saturation | `path_payment:quote_success_rate:ratio5m`, `path_payment:slippage_rejection_rate:ratio5m`, `path_payment:quote_deviation_p95:bps5m` (`infra/prometheus/path-payment-quote-rules.yml`, `backend/src/lib/metrics.ts`) |
+| IPFS evidence retrieval vs. pinning availability | Availability / Latency | `ipfs:evidence_retrieval_availability:ratio5m`, `ipfs:evidence_retrieval_latency_p95:ms5m`, `ipfs:pinning_availability:ratio5m` (`infra/prometheus/ipfs-evidence-availability-rules.yml`, `backend/src/lib/metrics.ts`) |
+| Escrow settlement confirmation latency | Latency | `escrow:settlement_confirmation_latency_p95:seconds5m`, `escrow:settlement_confirmation_latency_p99:seconds5m`, `escrow:settlement_confirmation_rate:rate5m` (`infra/prometheus/escrow-settlement-latency-rules.yml`, `backend/src/lib/metrics.ts`) |
 | **SLO error budget consumed (28d)** | SLO | `slo:<id>:error_budget_consumed:ratio28d` |
 | **SLO good ratio (28d)** | SLO | `slo:<id>:good_ratio:*28d` |
 | **SLO burn rate (current 6h)** | SLO | `slo:<id>:error_budget_consumed:ratio6h` |

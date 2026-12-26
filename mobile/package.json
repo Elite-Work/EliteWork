@@ -2,7 +2,8 @@
   "name": "amana-mobile",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
+  "packageManager": "pnpm@10.33.0+sha512.10568bb4a6afb58c9eb3630da90cc9516417abebd3fabbe6739f0ae795728da1491e9db5a544c76ad8eb7570f5c4bb3d6c637b2cb41bfdcdb47fa823c8649319",
+  "type": "commonjs",
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
@@ -13,7 +14,7 @@
     "prebuild": "expo prebuild --clean",
     "type-check": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "jest",
+    "test": "jest --runInBand",
     "test:e2e:ios": "detox test --configuration ios.sim.debug",
     "test:e2e:android": "detox test --configuration android.emu.debug",
     "test:e2e:android:lowend": "detox test --configuration android.emu.debug.lowend",
@@ -23,9 +24,9 @@
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "^1.23.1",
+    "@react-native-community/netinfo": "~11.4.1",
     "@react-navigation/native": "^6.1.17",
     "@react-navigation/stack": "^6.3.29",
-    "@react-native-community/netinfo": "~11.4.1",
     "@stellar/freighter-api": "^6.0.1",
     "@stellar/stellar-sdk": "^14.6.1",
     "@testing-library/jest-native": "^5.4.3",
@@ -33,6 +34,7 @@
     "axios": "^1.6.8",
     "expo": "^52.0.0",
     "expo-device": "^6.0.2",
+    "expo-file-system": "~18.0.12",
     "expo-haptics": "~14.0.1",
     "expo-local-authentication": "^14.0.1",
     "expo-notifications": "^0.28.0",
@@ -40,17 +42,18 @@
     "expo-sqlite": "15.0.3",
     "react": "^18.3.1",
     "react-native": "0.76.2",
-    "react-native-gesture-handler": "^2.17.1",
-    "react-native-safe-area-context": "^4.10.5",
-    "react-native-screens": "^4.20.0",
+    "react-native-gesture-handler": "~2.20.2",
+    "react-native-safe-area-context": "4.12.0",
+    "react-native-screens": "~4.4.0",
     "zustand": "^5.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^8.57.1",
     "@expo/config-plugins": "^8.0.8",
+    "@pact-foundation/pact": "16.5.0",
+    "@testing-library/react-native": "^12.9.0",
     "@types/jest": "^29.5.12",
     "@types/node": "^20.10.0",
-    "@testing-library/react-native": "^12.9.0",
     "@types/react": "^18.3.3",
     "@types/react-native": "^0.73.0",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
@@ -66,5 +69,11 @@
     "react-test-renderer": "^18.3.1",
     "ts-jest": "29.2.5",
     "typescript": "^5.6.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@pact-foundation/pact-core",
+      "detox"
+    ]
   }
 }

@@ -4,7 +4,7 @@ import { Request, Response } from "express";
 jest.mock("../lib/redis", () => ({
   redis: {
     get: jest.fn(),
-    set: jest.fn(),
+    eval: jest.fn(),
     del: jest.fn(),
   },
 }));
@@ -24,7 +24,17 @@ jest.mock("../middleware/logger", () => ({
 
 import { redis } from "../lib/redis";
 import { alertService } from "../services/alert.service";
-import { idempotencyMiddleware } from "../middleware/idempotency";
+import {
+  IDEMPOTENCY_ACQUIRE_SCRIPT,
+  IDEMPOTENCY_COMMIT_SCRIPT,
+  idempotencyMiddleware,
+} from "../middleware/idempotency";
+
+// ── Typed mock factories ─────────────────────────────────────────────────────
+
+interface MockResponse extends Response {
+  body?: unknown;
+}
 
 function createReq(
   overrides: Partial<Request> = {},
@@ -39,49 +49,55 @@ function createReq(
 
 function createRes() {
   const events = new EventEmitter();
-  const headers: Record<string, any> = {};
+  const headers: Record<string, string> = {};
 
   const res = {
     once: events.once.bind(events),
     emit: events.emit.bind(events),
     setHeader: jest.fn((key: string, value: unknown) => {
-      headers[key] = value;
+      headers[key] = String(value);
     }),
     getHeaders: jest.fn(() => ({ ...headers })),
     statusCode: 200,
-    status: jest.fn(function status(this: any, code: number) {
+    status: jest.fn(function (this: { statusCode: number }, code: number) {
       this.statusCode = code;
       return this;
     }),
-    json: jest.fn(function json(this: any, body: unknown) {
+    json: jest.fn(function (this: MockResponse, body: unknown) {
       this.body = body;
       this.emit("finish");
       return this;
     }),
-    send: jest.fn(function send(this: any, body: unknown) {
+    send: jest.fn(function (this: MockResponse, body: unknown) {
       this.body = body;
       this.emit("finish");
       return this;
     }),
-  } as unknown as Response & EventEmitter & { body?: unknown };
+  } as unknown as MockResponse & EventEmitter;
 
   return { res, headers };
 }
 
+type RedisTestMock = {
+  get: jest.Mock<Promise<string | null>, [string]>;
+  eval: jest.Mock<Promise<number | string>, [string, number, string, string, number | string, number?]>;
+  del: jest.Mock<Promise<number>, [string]>;
+};
+
 describe("idempotencyMiddleware", () => {
-  const redisMock = redis as jest.Mocked<typeof redis>;
+  const redisMock = redis as unknown as RedisTestMock;
   const alertMock = alertService as jest.Mocked<typeof alertService>;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    redisMock.get.mockResolvedValue(null as any);
-    redisMock.set.mockResolvedValue("OK" as any);
-    redisMock.del.mockResolvedValue(1 as any);
+    redisMock.get.mockResolvedValue(null);
+    redisMock.eval.mockResolvedValue(1);
+    redisMock.del.mockResolvedValue(1);
     alertMock.dispatch.mockResolvedValue(undefined);
   });
 
   it("bypasses when idempotency key is missing", async () => {
-    const req = createReq({ headers: {} as any });
+    const req = createReq({ headers: {} });
     const { res } = createRes();
     const next = jest.fn();
 
@@ -103,12 +119,12 @@ describe("idempotencyMiddleware", () => {
   });
 
   it("replays cached response for duplicate/stale keys", async () => {
-    redisMock.get.mockResolvedValueOnce(
+    redisMock.eval.mockResolvedValueOnce(
       JSON.stringify({
         status: 201,
         body: { tradeId: "t-1" },
         headers: { "content-type": "application/json" },
-      }) as any,
+      }),
     );
 
     const req = createReq();
@@ -119,7 +135,7 @@ describe("idempotencyMiddleware", () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(201);
-    expect((res as any).body).toEqual({ tradeId: "t-1" });
+    expect((res as MockResponse).body).toEqual({ tradeId: "t-1" });
     expect(headers["X-Idempotency-Cache"]).toBe("HIT");
   });
 
@@ -133,13 +149,15 @@ describe("idempotencyMiddleware", () => {
 
     await Promise.resolve();
 
-    expect(redisMock.set).toHaveBeenCalledWith(
+    expect(redisMock.eval).toHaveBeenCalledWith(
+      IDEMPOTENCY_COMMIT_SCRIPT,
+      2,
       "idempotency:POST:/trades:idem-1",
+      "idempotency:lock:POST:/trades:idem-1",
       expect.any(String),
-      "EX",
       86400,
     );
-    expect(redisMock.del).toHaveBeenCalledWith("idempotency:lock:POST:/trades:idem-1");
+    expect(redisMock.del).not.toHaveBeenCalled();
   });
 
   it("caches successful responses sent via res.send", async () => {
@@ -152,14 +170,16 @@ describe("idempotencyMiddleware", () => {
 
     await Promise.resolve();
 
-    expect(redisMock.set).toHaveBeenCalledWith(
+    expect(redisMock.eval).toHaveBeenCalledWith(
+      IDEMPOTENCY_COMMIT_SCRIPT,
+      2,
       "idempotency:POST:/trades:idem-1",
+      "idempotency:lock:POST:/trades:idem-1",
       expect.stringContaining('"body":{"ok":true}'),
-      "EX",
       86400,
     );
     expect(headers["X-Idempotency-Cache"]).not.toBe("HIT");
-    expect(redisMock.del).toHaveBeenCalledWith("idempotency:lock:POST:/trades:idem-1");
+    expect(redisMock.del).not.toHaveBeenCalled();
   });
 
   it("serves in-flight duplicate request from replay cache without duplicate side effects", async () => {
@@ -169,31 +189,21 @@ describe("idempotencyMiddleware", () => {
 
     redisMock.get.mockImplementation(async (key: string) => {
       if (key === "idempotency:POST:/trades:idem-1") {
-        return cachedPayload as any;
+        return cachedPayload;
       }
-      return null as any;
+      return null;
     });
 
-    redisMock.set.mockImplementation(async (key: string, value: string, mode: string) => {
-      if (key === "idempotency:lock:POST:/trades:idem-1" && mode === "NX") {
-        if (lockHeld) return null as any;
+    redisMock.eval.mockImplementation(async (script, _keyCount, _cacheKey, _lockKey, payload) => {
+      if (script === IDEMPOTENCY_ACQUIRE_SCRIPT) {
+        if (cachedPayload !== null) return cachedPayload;
+        if (lockHeld) return 0;
         lockHeld = true;
-        return "OK" as any;
-      }
-
-      if (key === "idempotency:POST:/trades:idem-1") {
-        cachedPayload = value;
-        return "OK" as any;
-      }
-
-      return "OK" as any;
-    });
-
-    redisMock.del.mockImplementation(async (key: string) => {
-      if (key === "idempotency:lock:POST:/trades:idem-1") {
+      } else {
+        cachedPayload = String(payload);
         lockHeld = false;
       }
-      return 1 as any;
+      return 1;
     });
 
     const req1 = createReq();
@@ -221,7 +231,7 @@ describe("idempotencyMiddleware", () => {
     expect(next1).toHaveBeenCalledTimes(1);
     expect(next2).not.toHaveBeenCalled();
     expect(res2.status).toHaveBeenCalledWith(201);
-    expect((res2 as any).body).toEqual({ tradeId: "created-once" });
+    expect((res2 as MockResponse).body).toEqual({ tradeId: "created-once" });
     expect(headers2["X-Idempotency-Cache"]).toBe("HIT");
   });
 
@@ -232,31 +242,21 @@ describe("idempotencyMiddleware", () => {
 
     redisMock.get.mockImplementation(async (key: string) => {
       if (key === "idempotency:POST:/trades:idem-1") {
-        return cachedPayload as any;
+        return cachedPayload;
       }
-      return null as any;
+      return null;
     });
 
-    redisMock.set.mockImplementation(async (key: string, value: string, mode: string) => {
-      if (key === "idempotency:lock:POST:/trades:idem-1" && mode === "NX") {
-        if (lockHeld) return null as any;
+    redisMock.eval.mockImplementation(async (script, _keyCount, _cacheKey, _lockKey, payload) => {
+      if (script === IDEMPOTENCY_ACQUIRE_SCRIPT) {
+        if (cachedPayload !== null) return cachedPayload;
+        if (lockHeld) return 0;
         lockHeld = true;
-        return "OK" as any;
-      }
-
-      if (key === "idempotency:POST:/trades:idem-1") {
-        cachedPayload = value;
-        return "OK" as any;
-      }
-
-      return "OK" as any;
-    });
-
-    redisMock.del.mockImplementation(async (key: string) => {
-      if (key === "idempotency:lock:POST:/trades:idem-1") {
+      } else {
+        cachedPayload = String(payload);
         lockHeld = false;
       }
-      return 1 as any;
+      return 1;
     });
 
     const req1 = createReq();
@@ -284,7 +284,7 @@ describe("idempotencyMiddleware", () => {
     expect(next1).toHaveBeenCalledTimes(1);
     expect(next2).not.toHaveBeenCalled();
     expect(res2.status).toHaveBeenCalledWith(201);
-    expect((res2 as any).body).toEqual({ tradeId: "created-once" });
+    expect((res2 as MockResponse).body).toEqual({ tradeId: "created-once" });
     expect(headers2["X-Idempotency-Cache"]).toBe("HIT");
   });
 
@@ -295,17 +295,17 @@ describe("idempotencyMiddleware", () => {
       .update(JSON.stringify({ amount: 100 }))
       .digest("hex");
 
-    redisMock.get.mockResolvedValueOnce(
+    redisMock.eval.mockResolvedValueOnce(
       JSON.stringify({
         status: 201,
         body: { tradeId: "t-original" },
         headers: {},
         requestBodyHash: originalBodyHash,
-      }) as any,
+      }),
     );
 
     // Request with a different body but the same idempotency key
-    const req = createReq({ body: { amount: 999 } } as any);
+    const req = createReq({ body: { amount: 999 } });
     const { res } = createRes();
     const next = jest.fn();
 
@@ -313,13 +313,13 @@ describe("idempotencyMiddleware", () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(409);
-    expect((res as any).body).toMatchObject({
+    expect((res as MockResponse).body).toMatchObject({
       error: expect.stringContaining("different request body"),
     });
   });
 
   it("continues request flow when Redis storage fails", async () => {
-    redisMock.get.mockRejectedValueOnce(new Error("redis down") as any);
+    redisMock.eval.mockRejectedValueOnce(new Error("redis down"));
 
     const req = createReq();
     const { res } = createRes();

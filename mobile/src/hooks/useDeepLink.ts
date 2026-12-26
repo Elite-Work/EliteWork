@@ -40,12 +40,22 @@ interface UseDeepLinkReturn {
   resumePendingDeepLink: (navigation: NavigationContainerRef<RootStackParamList> | null) => void;
 }
 
+/** Widened navigate signature for union screen keys (see DeepLinkTarget). */
+type NavigateFn = (
+  screen: keyof RootStackParamList,
+  params?: Record<string, string>,
+) => void;
+
 function navigate(
   navigation: NavigationContainerRef<RootStackParamList> | null | undefined,
   target: DeepLinkTarget,
 ): void {
   if (!navigation) return;
-  navigation.navigate(target.screen as never, (target.params ?? undefined) as never);
+  // DeepLinkTarget holds a union of screen keys with loosely-typed params.
+  // React Navigation's per-screen param generics cannot correlate the two,
+  // so widen the ref once here instead of casting each argument to `never`.
+  const nav = navigation as unknown as { navigate: NavigateFn };
+  nav.navigate(target.screen, target.params);
 }
 
 export function useDeepLink(): UseDeepLinkReturn {
@@ -62,7 +72,11 @@ export function useDeepLink(): UseDeepLinkReturn {
 
   const routeOrPark = useCallback(
     (target: DeepLinkTarget, navigation?: NavigationContainerRef<RootStackParamList> | null) => {
-      if (requiresAuth(target) && !token) {
+      // Park when signed out (login-then-continue) or when the navigator is not
+      // mounted yet. A push notification that cold-starts the app routinely
+      // arrives before `onReady`, so treating a null ref as "drop the link"
+      // would silently lose the tap.
+      if (!navigation || (requiresAuth(target) && !token)) {
         setPending(target);
         return;
       }

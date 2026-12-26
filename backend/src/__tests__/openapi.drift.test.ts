@@ -4,6 +4,27 @@ import request from "supertest";
 import YAML from "yamljs";
 import { createApp } from "../app";
 
+jest.mock("../services/health.service", () => ({
+  HealthService: jest.fn().mockImplementation(() => ({
+    performHealthCheck: jest.fn().mockResolvedValue({
+      status: "healthy",
+      timestamp: new Date().toISOString(),
+      checks: {},
+      details: {},
+    }),
+    performReadinessCheck: jest.fn().mockResolvedValue({
+      status: "ready",
+      timestamp: new Date().toISOString(),
+      checks: {},
+    }),
+    performStartupCheck: jest.fn().mockResolvedValue({
+      status: "ready",
+      timestamp: new Date().toISOString(),
+      checks: {},
+    }),
+  })),
+}));
+
 const SPEC_PATH = path.resolve(__dirname, "../docs/openapi.yaml");
 
 interface SchemaObject {
@@ -51,15 +72,23 @@ const IMPLEMENTED_ROUTES = [
   "/auth/challenge",
   "/auth/verify",
   "/auth/logout",
+  "/auth/sessions/revoke-all",
   "/wallet/balance",
   "/wallet/path-payment-quote",
   "/users/me",
   "/users/{address}",
+  "/users/me/export",
+  "/users/me/reputation",
+  "/users/{address}/reputation",
+  "/notifications/preferences",
+  "/notifications/sms-settings",
   "/dispute-categories",
   "/dispute-categories/{id}",
   "/trades",
+  "/trades/export",
   "/trades/stats",
   "/trades/{id}",
+  "/trades/{id}/receipt",
   "/trades/{id}/deposit",
   "/trades/{id}/confirm",
   "/trades/{id}/release",
@@ -71,13 +100,20 @@ const IMPLEMENTED_ROUTES = [
   "/trades/{id}/history",
   "/trades/{id}/history/verify",
   "/goals",
+  "/stellar/account/{address}/balance",
+  "/stellar/account/create",
+  "/stellar/assets",
+  "/stellar/assets/{code}",
+  "/stellar/fees",
+  "/stellar/tx/{hash}/status",
   "/treasury/balance",
   "/treasury/withdraw",
   "/treasury/config",
-  "/admin/contract/mediators",
-  "/admin/contract/mediators/{address}",
-  "/admin/contract/fee",
+  "/api/admin/contract/mediators",
+  "/api/admin/contract/mediators/{address}",
+  "/api/admin/contract/fee",
   "/api/admin/audit",
+  "/api/admin/dlq",
   "/api/admin/features",
   "/api/admin/auth/claims",
   "/api/admin/streams",
@@ -87,10 +123,19 @@ const IMPLEMENTED_ROUTES = [
   "/api/admin/streams/{id}/resume",
   "/api/admin/streams/{id}/lock",
   "/api/admin/streams/{id}/unlock",
+  "/api/admin/streams/{id}/reconcile",
   "/api/admin/sessions/revoke",
   "/api/admin/streams/{id}/terminate",
   "/disputes",
   "/disputes/{id}/transition",
+  "/api/cooperatives/pilot-register",
+  "/api/cooperatives/{id}/trades",
+  "/api/cooperatives/mine",
+  "/api/cooperatives/{id}/management",
+  "/api/cooperatives/{id}/invitations",
+  "/api/cooperatives/invitations/mine",
+  "/api/cooperatives/{id}/invitations/{invitationId}/accept",
+  "/api/cooperatives/{id}/members/{walletAddress}",
 ];
 
 describe("OpenAPI drift detection", () => {
@@ -145,10 +190,6 @@ describe("OpenAPI drift detection", () => {
     let app: ReturnType<typeof createApp>;
 
     beforeAll(() => {
-      // Isolate the app instance so database / external services are not hit.
-      jest.mock("../middleware/auth.middleware", () => ({
-        authMiddleware: (_req: any, _res: any, next: any) => next(),
-      }));
       app = createApp();
     });
 
@@ -286,6 +327,15 @@ describe("OpenAPI drift detection", () => {
       expect(path?.post?.responses?.["201"]?.content?.["application/json"]?.schema?.$ref).toBe(
         "#/components/schemas/TradeMutationResponse",
       );
+    });
+
+    it("GET /trades documents cursor pagination alongside the legacy page param", () => {
+      const path = spec.paths["/trades"] as any;
+      const refs = (path?.get?.parameters ?? []).map((p: any) => p.$ref);
+      expect(refs).toContain("#/components/parameters/ListTradesCursorQuery");
+      expect(refs).toContain("#/components/parameters/ListTradesPageQuery");
+      const listSchema = (spec as OpenApiSpec).components.schemas["TradeListResponse"];
+      expect(listSchema.properties).toHaveProperty("pageInfo");
     });
 
     it("GET /trades response is documented with 200 status and TradeListResponse schema", () => {

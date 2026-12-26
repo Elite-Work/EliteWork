@@ -1,14 +1,39 @@
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 
+import { setAuthToken } from '../api/client';
+
 const REMEMBERED_WALLET_KEY = 'amana_remembered_wallet';
+
+const DEFAULT_E2E_WALLET_ADDRESS =
+  'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA001';
+
+function isE2EBuild(): boolean {
+  return process.env.EXPO_PUBLIC_E2E_MODE === 'true';
+}
+
+export type AuthRole = 'admin' | 'user' | null;
 
 interface AuthState {
   token: string | null;
   walletAddress: string | null;
   isLoading: boolean;
+  /**
+   * Role of the signed-in wallet, used by the Admin* screens to gate
+   * admin-only UI.
+   *
+   * NOTE: this is currently never populated — the backend JWT carries no
+   * `role` claim (see `AuthService.generateToken`, which signs only
+   * sub/walletAddress/jti/tv/iss/aud/iat/nbf/exp), so there is nothing to
+   * derive this from at login yet. Until role plumbing lands, `role` stays
+   * `null` and the admin screens render their "Admin access required"
+   * fallback. Treat the screens as gated-but-not-yet-wired, not as working
+   * admin UI.
+   */
+  role: AuthRole;
   setToken: (token: string) => Promise<void>;
   setWalletAddress: (address: string) => void;
+  setRole: (role: AuthRole) => void;
   getToken: () => Promise<string | null>;
   /**
    * Returns the last wallet address that successfully connected, even
@@ -24,9 +49,15 @@ export const useAuthStore = create<AuthState>((set) => ({
   token: null,
   walletAddress: null,
   isLoading: true,
+  role: null,
+
+  setRole: (role: AuthRole) => {
+    set({ role });
+  },
 
   setToken: async (token: string) => {
     await SecureStore.setItemAsync('amana_token', token);
+    setAuthToken(token);
     set({ token });
   },
 
@@ -41,7 +72,22 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   getToken: async () => {
     try {
+      if (isE2EBuild()) {
+        // E2E builds use compile-time Expo variables so no native bridge is
+        // needed during Detox startup.
+        const mockToken = process.env.EXPO_PUBLIC_E2E_MOCK_JWT || 'e2e-token';
+        const walletAddress =
+          process.env.EXPO_PUBLIC_E2E_MOCK_WALLET_ADDRESS ||
+          DEFAULT_E2E_WALLET_ADDRESS;
+
+        await SecureStore.setItemAsync('amana_token', mockToken);
+        setAuthToken(mockToken);
+        set({ token: mockToken, walletAddress });
+        return mockToken;
+      }
+
       const token = await SecureStore.getItemAsync('amana_token');
+      setAuthToken(token);
       set({ token });
       return token;
     } catch (error) {
@@ -64,6 +110,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     // ends the session, but the biometric-unlock shortcut for this
     // device/wallet pair should still work on the next launch.
     await SecureStore.deleteItemAsync('amana_token');
-    set({ token: null, walletAddress: null });
+    setAuthToken(null);
+    set({ token: null, walletAddress: null, role: null });
   },
 }));

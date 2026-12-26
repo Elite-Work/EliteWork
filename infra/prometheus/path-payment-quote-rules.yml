@@ -1,0 +1,100 @@
+# path-payment-quote-rules.yml
+#
+# Tracks Stellar DEX path-payment quote success rate and slippage rejection rate
+# so operators can spot Horizon liquidity degradation or volatile FX spreads
+# before escrow funding fails.
+#
+# Privacy: series carry only bounded asset-code and outcome labels and never
+# include participant identifiers, issuer keys, or trade IDs.
+#
+# Runbook: docs/runbooks/stellar-path-payment-failure.md
+
+groups:
+  - name: path_payment_quote_recorded
+    interval: 30s
+    rules:
+      # Ratio of usable quotes (fresh success + cache_hit) to total quote attempts over 5m.
+      - record: path_payment:quote_success_rate:ratio5m
+        expr: |
+          sum(rate(path_payment_quotes_total{outcome=~"success|cache_hit"}[5m]))
+            / clamp_min(sum(rate(path_payment_quotes_total[5m])), 1e-9)
+
+      # Ratio of slippage rejections to total valid slippage evaluations over 5m.
+      - record: path_payment:slippage_rejection_rate:ratio5m
+        expr: |
+          sum(rate(path_payment_slippage_checks_total{outcome="rejected"}[5m]))
+            / clamp_min(sum(rate(path_payment_slippage_checks_total{outcome=~"accepted|rejected"}[5m])), 1e-9)
+
+      # P95 quote deviation in basis points over a 5m rolling window.
+      - record: path_payment:quote_deviation_p95:bps5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(path_payment_quote_deviation_bps_bucket[5m])) by (le)
+          ) or vector(0)
+
+  - name: path_payment_quote_alerts
+    rules:
+      - alert: PathPaymentQuoteSuccessRateWarning
+        expr: |
+          sum(rate(path_payment_quotes_total[5m])) > 0
+            and path_payment:quote_success_rate:ratio5m < 0.95
+        for: 5m
+        labels:
+          severity: ticket
+          owner: payments-oncall
+          runbook: docs/runbooks/stellar-path-payment-failure.md
+        annotations:
+          summary: "Path-payment quote success rate dropped below 95%"
+          description: >-
+            Path-payment quote success rate is {{ printf "%.2f%%" (mul $value 100) }}
+            (< 95% warning threshold over 5m). Inspect Horizon strictSendPaths
+            health, empty_routes counts, and circuit breaker state.
+
+      - alert: PathPaymentQuoteSuccessRateCritical
+        expr: |
+          sum(rate(path_payment_quotes_total[5m])) > 0
+            and path_payment:quote_success_rate:ratio5m < 0.85
+        for: 2m
+        labels:
+          severity: page
+          owner: payments-oncall
+          runbook: docs/runbooks/stellar-path-payment-failure.md
+        annotations:
+          summary: "Critical path-payment quote failure rate threatens escrow funding"
+          description: >-
+            Path-payment quote success rate fell to {{ printf "%.2f%%" (mul $value 100) }}
+            (< 85% critical threshold over 5m). Follow
+            docs/runbooks/stellar-path-payment-failure.md immediately.
+
+      - alert: PathPaymentSlippageRejectionRateWarning
+        expr: |
+          sum(rate(path_payment_slippage_checks_total{outcome=~"accepted|rejected"}[5m])) > 0
+            and path_payment:slippage_rejection_rate:ratio5m > 0.05
+        for: 5m
+        labels:
+          severity: ticket
+          owner: payments-oncall
+          runbook: docs/runbooks/stellar-path-payment-failure.md
+        annotations:
+          summary: "Path-payment slippage rejection rate exceeded 5%"
+          description: >-
+            Slippage rejection rate is {{ printf "%.2f%%" (mul $value 100) }}
+            (> 5% warning threshold over 5m). Check SDEX orderbook depth and
+            QUOTE_CACHE_TTL_SECONDS staleness.
+
+      - alert: PathPaymentSlippageRejectionRateCritical
+        expr: |
+          sum(rate(path_payment_slippage_checks_total{outcome=~"accepted|rejected"}[5m])) > 0
+            and path_payment:slippage_rejection_rate:ratio5m > 0.15
+        for: 2m
+        labels:
+          severity: page
+          owner: payments-oncall
+          runbook: docs/runbooks/stellar-path-payment-failure.md
+        annotations:
+          summary: "Critical path-payment slippage rejection rate (> 15%)"
+          description: >-
+            Slippage rejection rate reached {{ printf "%.2f%%" (mul $value 100) }}
+            (> 15% critical threshold over 5m). Reduce QUOTE_CACHE_TTL_SECONDS
+            or direct buyers to direct settlement-asset deposits.

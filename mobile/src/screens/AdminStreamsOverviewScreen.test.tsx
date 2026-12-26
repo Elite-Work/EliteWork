@@ -1,4 +1,4 @@
-﻿/**
+/**
  * AdminStreamsOverviewScreen.test.tsx — #86 (accessibility) + #85 (navigation)
  *
  * Covers:
@@ -8,8 +8,8 @@
  *         Stream metadata uses accessibilityRole="text".
  *         Non-admin view has accessible "Go back" button.
  */
-import React from 'react';
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 import AdminStreamsOverviewScreen from './AdminStreamsOverviewScreen';
 import { useAuthStore } from '../stores/authStore';
 import { useAdminActionHistoryStore } from '../stores/adminActionHistoryStore';
@@ -94,14 +94,17 @@ describe('AdminStreamsOverviewScreen', () => {
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
     });
 
-    const { findByText, findAllByText } = renderAdmin();
+    const { findByText, findAllByText, queryByText } = renderAdmin();
 
     expect(await findByText('Admin stream overview')).toBeTruthy();
-    await findByText('stream-100');
+    await waitFor(() => {
+      expect(queryByText('stream-001')).toBeNull();
+      expect(queryByText('stream-100')).toBeTruthy();
+    });
     expect((await findAllByText('Clawback')).length).toBe(1);
     expect((await findAllByText('Lock')).length).toBe(1);
     expect((await findAllByText('Terminate')).length).toBe(1);
-  });
+  }, 15000);
 
   it('renders SEED_STREAMS placeholder before the first API response resolves', () => {
     mockListStreams.mockReturnValue(new Promise(() => {}));
@@ -170,41 +173,44 @@ describe('AdminStreamsOverviewScreen', () => {
     );
   });
 
-  it('navigates to AdminActionSuccess with correct params when Clawback is pressed', () => {
+  it('navigates to AdminActionSuccess with correct params when Clawback is pressed', async () => {
     mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    // Keep SEED_STREAMS on screen: a resolved empty list replaces it and
+    // removes the action buttons before the press.
+    mockListStreams.mockReturnValue(new Promise(() => {}));
     const navigate = jest.fn();
-    const { findAllByText } = render(
+    const { getByTestId } = render(
       <AdminStreamsOverviewScreen navigation={buildNavigation({ navigate }) as any} route={{} as any} />,
     );
 
-    expect(async () => {
-      const buttons = await findAllByText('Clawback');
-      fireEvent.press(buttons[0]);
-      expect(navigate).toHaveBeenCalledWith(
-        'AdminActionSuccess',
-        expect.objectContaining({ actionType: 'Clawback', streamId: 'stream-001' }),
-      );
-    }).not.toThrow();
+    fireEvent.press(getByTestId('action-clawback-stream-001'));
+
+    expect(navigate).toHaveBeenCalledWith(
+      'AdminActionSuccess',
+      expect.objectContaining({ actionType: 'Clawback', streamId: 'stream-001' }),
+    );
   });
 
-  it('records the action in the history store when an action button is pressed', () => {
+  it('records the action in the history store when an action button is pressed', async () => {
     mockUseAuthStore.mockReturnValue({ role: 'admin' });
-    const { findAllByText } = render(
+    mockListStreams.mockReturnValue(new Promise(() => {}));
+    const { getByTestId } = render(
       <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
     );
-    fireEvent.press(findAllByText('Lock')[0]);
+    fireEvent.press(getByTestId('action-lock-stream-001'));
     expect(mockAddAction).toHaveBeenCalledWith(
       expect.objectContaining({ actionType: 'Lock', streamId: 'stream-001' }),
     );
   });
 
-  it('passes a timestamp in the navigation params', () => {
+  it('passes a timestamp in the navigation params', async () => {
     mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    mockListStreams.mockReturnValue(new Promise(() => {}));
     const navigate = jest.fn();
-    const { findAllByText } = render(
+    const { getByTestId } = render(
       <AdminStreamsOverviewScreen navigation={buildNavigation({ navigate }) as any} route={{} as any} />,
     );
-    fireEvent.press(findAllByText('Terminate')[0]);
+    fireEvent.press(getByTestId('action-terminate-stream-001'));
     const params = navigate.mock.calls[0][1];
     expect(typeof params.timestamp).toBe('string');
     expect(new Date(params.timestamp).toISOString()).toBe(params.timestamp);
@@ -228,13 +234,30 @@ describe('AdminStreamsOverviewScreen', () => {
     expect(btn).not.toBeNull();
   });
 
-  it('pending clawback amount text has an accessible label on stream-002', () => {
+  it('pending clawback amount text has an accessible label on stream-002', async () => {
     mockUseAuthStore.mockReturnValue({ role: 'admin' });
-    const { UNSAFE_queryByProps } = render(
+    // SEED_STREAMS has pendingClawback '0' (2500 is stream-002's unclaimed
+    // figure), so drive the label from an explicit fixture instead.
+    mockListStreams.mockResolvedValue({
+      items: [
+        {
+          streamId: 'stream-002',
+          recipient: '',
+          status: 'SUSPENDED',
+          vestingState: 'vesting',
+          totalVested: '2500',
+          claimed: '0',
+          unclaimed: '2500',
+          pendingClawback: '2500',
+          adminTags: [],
+        },
+      ],
+      pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    });
+    const { findByLabelText } = render(
       <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
     );
-    const el = UNSAFE_queryByProps({ accessibilityLabel: 'Pending clawback amount: 2500' });
-    expect(el).not.toBeNull();
+    expect(await findByLabelText('Pending clawback amount: 2500')).toBeTruthy();
   });
 
   it('non-admin "Go back" button calls navigation.goBack when pressed', () => {
@@ -270,5 +293,79 @@ describe('AdminStreamsOverviewScreen', () => {
       fireEvent.press(retry);
     });
     await waitFor(() => expect(mockListStreams).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows the "Loading streams…" indicator while the API request is in flight', () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    mockListStreams.mockReturnValue(new Promise(() => {}));
+
+    // Replace SEED_STREAMS with an empty initial state to let loading show
+    const { getByText } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
+    );
+
+    // The loading row is rendered alongside the seed list
+    expect(getByText('Loading streams…')).toBeTruthy();
+  });
+
+  it('calls navigation.goBack when the admin Back button is pressed', () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    mockListStreams.mockReturnValue(new Promise(() => {}));
+    const goBack = jest.fn();
+    const { getByText } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation({ goBack }) as any} route={{} as any} />,
+    );
+    fireEvent.press(getByText('Back'));
+    expect(goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls clearAuth and navigation.goBack when the sign-out banner action is triggered', async () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    const clearAuth = jest.fn().mockResolvedValue(undefined);
+    mockUseAuthStore.mockReturnValue({ role: 'admin', clearAuth });
+    mockListStreams.mockRejectedValue(
+      new AdminApiError({
+        code: 'AUTH_ERROR',
+        message: "Your account doesn't have permission for this admin action.",
+        status: 403,
+      }),
+    );
+    const goBack = jest.fn();
+    const { findByTestId } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation({ goBack }) as any} route={{} as any} />,
+    );
+
+    await findByTestId('admin-error-banner');
+    const signOutBtn = await findByTestId('admin-error-banner-primary-sign_out_required');
+    await act(async () => {
+      fireEvent.press(signOutBtn);
+    });
+
+    expect(clearAuth).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens a support mailto link when the contact-support banner action is triggered', async () => {
+    mockUseAuthStore.mockReturnValue({ role: 'admin' });
+    const clearAuth = jest.fn().mockResolvedValue(undefined);
+    mockUseAuthStore.mockReturnValue({ role: 'admin', clearAuth });
+    mockListStreams.mockRejectedValue(
+      new AdminApiError({
+        code: 'NETWORK_ERROR',
+        message: 'Network error.',
+        status: undefined,
+      }),
+    );
+    const { findByTestId } = render(
+      <AdminStreamsOverviewScreen navigation={buildNavigation() as any} route={{} as any} />,
+    );
+
+    await findByTestId('admin-error-banner');
+    const contactBtn = await findByTestId('admin-error-banner-secondary');
+    await act(async () => {
+      fireEvent.press(contactBtn);
+    });
+
+    expect(Linking.openURL).toHaveBeenCalledWith(expect.stringContaining('mailto:'));
   });
 });

@@ -35,6 +35,15 @@ export function createIpRateLimiter(preset: RateLimitPreset) {
   return createRateLimiter(preset, resolveClientIp);
 }
 
+/**
+ * IP limiter for unauthenticated public endpoints. Keys on `req.ip`, which only
+ * honours X-Forwarded-For through Express' `trust proxy` (TRUST_PROXY), so a
+ * caller cannot get a fresh bucket by sending a made-up header.
+ */
+export function createPublicIpRateLimiter(preset: RateLimitPreset) {
+  return createRateLimiter(preset, (req: Request) => req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
 export function createWalletRateLimiter(preset: RateLimitPreset) {
   return createRateLimiter(preset, (req: Request) => {
     const walletAddress = resolveWalletAddress(req);

@@ -2,9 +2,10 @@ import { PrismaClient } from "@prisma/client";
 import crypto from "crypto";
 import { prisma as defaultPrisma } from "../lib/db";
 import { TOKEN_CONFIG } from "../config/token";
-import { getAdminAllowlistLowercase } from "../lib/accessControl";
+import { getAdminAllowlistLowercase, getMediatorAllowlist } from "../lib/accessControl";
 import { getAuditSigningConfig } from "../config/auditSigning";
 import { env } from "../config/env";
+import type { OutboxConsistencyReport } from "../lib/outbox/outboxScanner";
 
 export type TradeEventType =
     | "CREATED"
@@ -128,10 +129,9 @@ export class AuditTrailService {
         // Fetch dispute early — needed for both mediator access check and event assembly
         const dispute = await this.prisma.dispute.findUnique({ where: { tradeId } });
 
-        // Check mediator access: any caller who is neither buyer nor seller is allowed
-        // only when a dispute exists (mediator context). A stricter implementation would
-        // query a dedicated mediator registry; this matches the current schema.
-        const isMediator = !isBuyer && !isSeller && dispute !== null;
+        // The history exposes evidence CIDs, so a dispute alone does not open it to
+        // everyone: the caller must also be on the mediator allowlist.
+        const isMediator = dispute !== null && getMediatorAllowlist().has(callerAddress);
 
         if (!isBuyer && !isSeller && !isMediator && !isAdmin) {
             throw new AuditTrailAccessDeniedError();
@@ -292,4 +292,33 @@ export class AuditTrailService {
         const publicKey = crypto.createPublicKey(publicKeyPem);
         return crypto.verify(null, payloadBytes, publicKey, signature);
     }
+
+    /**
+     * Persists an outbox consistency scan report to the AdminActionAudit table
+     * for durable record-keeping and operational visibility.
+     *
+     * Called by the outbox-scan worker after each scheduled run.
+     */
+    async logScanReport(report: OutboxConsistencyReport, jobId: string | undefined): Promise<void> {
+        const note = JSON.stringify({
+            jobId,
+            totalTradesScanned: report.totalTradesScanned,
+            gapsDetected: report.gapsDetected.length,
+            criticalGaps: report.summary.criticalGaps,
+            warningGaps: report.summary.warningGaps,
+            summary: report.summary,
+        });
+
+        await (this.prisma as unknown as Pick<PrismaClient, "adminActionAudit">).adminActionAudit.create({
+            data: {
+                action: "OUTBOX_SCAN_REPORT",
+                actorAddress: "system",
+                targetReference: jobId ?? "unknown",
+                note,
+            },
+        });
+    }
 }
+
+/** Singleton instance used by routes and background workers. */
+export const auditTrailService = new AuditTrailService();

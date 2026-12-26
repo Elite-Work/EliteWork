@@ -5,7 +5,7 @@ import * as authStore from '../stores/authStore';
 jest.mock('../stores/authStore', () => ({ useAuthStore: jest.fn() }));
 
 const setAuth = (token: string | null) =>
-  (authStore.useAuthStore as jest.Mock).mockReturnValue({ token });
+  (authStore.useAuthStore as unknown as jest.Mock).mockReturnValue({ token });
 
 describe('useDeepLink (auth-aware routing)', () => {
   beforeEach(() => {
@@ -45,7 +45,9 @@ describe('useDeepLink (auth-aware routing)', () => {
 
     // user logs in
     setAuth('tok');
-    rerender();
+    // useDeepLink takes no props, so re-render with an explicit undefined
+    // (this RNTL version types rerender as requiring an argument).
+    rerender(undefined);
 
     act(() => {
       result.current.resumePendingDeepLink(nav);
@@ -53,6 +55,31 @@ describe('useDeepLink (auth-aware routing)', () => {
 
     expect((nav as unknown as { navigate: jest.Mock }).navigate).toHaveBeenCalledWith('TradeDetail', {
       tradeId: 'T-789',
+    });
+    expect(result.current.pendingDeepLink).toBeNull();
+  });
+
+  it('parks a notification link until the navigator is ready, then routes it (#496)', () => {
+    setAuth('tok');
+    const { result } = renderHook(() => useDeepLink());
+
+    // Cold-start notification taps resolve before NavigationContainer.onReady.
+    act(() => {
+      result.current.handleUrl('/trades/T-cold', null);
+    });
+
+    expect(result.current.pendingDeepLink).toEqual({
+      screen: 'TradeDetail',
+      params: { tradeId: 'T-cold' },
+    });
+
+    const nav = { navigate: jest.fn() } as never;
+    act(() => {
+      result.current.resumePendingDeepLink(nav);
+    });
+
+    expect((nav as unknown as { navigate: jest.Mock }).navigate).toHaveBeenCalledWith('TradeDetail', {
+      tradeId: 'T-cold',
     });
     expect(result.current.pendingDeepLink).toBeNull();
   });

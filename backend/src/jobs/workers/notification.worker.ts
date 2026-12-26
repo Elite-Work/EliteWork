@@ -5,8 +5,35 @@ import { prisma } from '../../lib/db';
 import type { Prisma } from '@prisma/client';
 import { attachDeadLetterQueue } from '../deadLetter';
 import { sendSms } from '../../services/sms.service';
+import { withHeartbeat } from '../heartbeat-wrapper';
+import { JobType } from '../../services/jobHeartbeat.service';
+import { deliverOnce, isUniqueViolation, notificationDeliveryKey } from '../notificationDelivery';
 
-async function dispatchSms(userAddress: string, title: string, message: string, jobId: string | undefined) {
+async function dispatchInApp(job: Job<NotificationJobData>, deliveryKey: string) {
+  const { userAddress, type, title, message, metadata } = job.data;
+  try {
+    await prisma.inAppNotification.create({
+      data: {
+        userAddress,
+        title,
+        message,
+        type,
+        metadata: (metadata ?? {}) as Prisma.InputJsonValue,
+        deliveryKey,
+      },
+    });
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    appLogger.info(
+      { jobId: job.id, userAddress, deliveryKey },
+      'Duplicate in-app notification skipped: already delivered',
+    );
+  }
+}
+
+async function dispatchSms(job: Job<NotificationJobData>, deliveryKey: string) {
+  const { userAddress, title, message } = job.data;
+  const jobId = job.id;
   const pref = await (prisma as unknown as {
     notificationPreference?: { findUnique: (args: unknown) => Promise<{ phoneNumber: string | null } | null> };
   }).notificationPreference?.findUnique({ where: { userAddress } });
@@ -16,38 +43,41 @@ async function dispatchSms(userAddress: string, title: string, message: string, 
     return;
   }
 
-  const result = await sendSms(pref.phoneNumber, `${title}: ${message}`);
-  if (!result.sent) {
-    appLogger.warn({ jobId, userAddress, reason: result.reason }, 'SMS notification not sent');
-  }
+  const { phoneNumber } = pref;
+  await deliverOnce({ deliveryKey, channel: 'sms', jobId }, async () => {
+    const result = await sendSms(phoneNumber, `${title}: ${message}`);
+    if (!result.sent) {
+      appLogger.warn({ jobId, userAddress, reason: result.reason }, 'SMS notification not sent');
+    }
+    return result;
+  });
 }
 
 export function createNotificationWorker(): Worker<NotificationJobData> {
-  const worker = new Worker<NotificationJobData>(
-    'notifications',
+  const processor = withHeartbeat(
+    JobType.NOTIFICATION,
     async (job: Job<NotificationJobData>) => {
-      const { userAddress, type, title, message, metadata } = job.data;
+      const { userAddress, type } = job.data;
+      const deliveryKey = notificationDeliveryKey(job);
       appLogger.info({ jobId: job.id, userAddress, type }, 'Processing notification job');
 
       if (type === 'in_app') {
-        await prisma.inAppNotification.create({
-          data: {
-            userAddress,
-            title,
-            message,
-            type,
-            metadata: (metadata ?? {}) as Prisma.InputJsonValue,
-          },
-        });
+        await dispatchInApp(job, deliveryKey);
       } else if (type === 'sms') {
-        await dispatchSms(userAddress, title, message, job.id);
+        await dispatchSms(job, deliveryKey);
       } else {
-        // email / push: log intent; extend with provider integration
+        // email / push: log intent; extend with provider integration, wrapping
+        // the provider call in deliverOnce as dispatchSms does
         appLogger.info({ jobId: job.id, type, userAddress }, `${type} notification dispatched`);
       }
 
       appLogger.info({ jobId: job.id, userAddress }, 'Notification job completed');
     },
+  );
+
+  const worker = new Worker<NotificationJobData>(
+    'notifications',
+    processor,
     { connection: createQueueConnection() },
   );
   attachDeadLetterQueue(worker, 'notifications');

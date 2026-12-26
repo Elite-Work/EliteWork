@@ -2,11 +2,12 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { prisma as defaultPrisma } from "../lib/db";
 import { redis } from "../lib/redis";
 import { appLogger } from "../middleware/logger";
-import { env } from "../config/env";
+import { env, runtimeEnvValue } from "../config/env";
 import { horizonServer, sorobanRpcClient } from "../config/stellar";
 import { getPinataClient } from "../config/ipfs";
 import { AlertService, alertService as defaultAlertService } from "./alert.service";
 import { getCircuitBreakerStates } from "../lib/circuitBreaker";
+import { readDbPoolStats, type DbPoolStats, type PoolMetricsSource } from "../lib/dbPoolHealth";
 import { recordSorobanRpcHealth, recordEventListenerLag } from "../lib/metrics";
 
 interface HealthIndicatorResult {
@@ -21,6 +22,7 @@ interface HealthCheckResponse {
   uptime: number;
   checks: {
     database: HealthIndicatorResult;
+    databasePool?: HealthIndicatorResult;
     indexer: HealthIndicatorResult;
     stellar: HealthIndicatorResult;
     sorobanRpc: HealthIndicatorResult;
@@ -31,6 +33,8 @@ interface HealthCheckResponse {
   };
   details: {
     databaseLatency: number;
+    /** Null when Prisma pool metrics could not be read. */
+    databasePool?: DbPoolStats | null;
     redisLatency: number;
     indexerLagSeconds: number;
     lastProcessedLedger: number | null;
@@ -42,6 +46,7 @@ interface HealthCheckResponse {
 }
 
 interface HealthDatabase {
+  $metrics?: PoolMetricsSource;
   $queryRaw(strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]>;
   processedEvent: {
     findFirst(args?: {
@@ -105,6 +110,68 @@ export class HealthService {
         message: `Database check failed: ${error instanceof Error ? error.message : "Unknown error"}`,
         responseTime,
       };
+    }
+  }
+
+  /**
+   * Check database connection-pool saturation.
+   *
+   * Reported separately from `checkDatabase` because the fix differs: the
+   * database is reachable, but this instance has run out of connections to it.
+   * Metrics come from the Prisma engine, so the check needs no pool connection
+   * and still answers while the pool is exhausted.
+   */
+  private async checkDatabasePool(): Promise<{
+    check: HealthIndicatorResult;
+    stats: DbPoolStats | null;
+  }> {
+    const startTime = Date.now();
+    const timeout = 200;
+    let timer: NodeJS.Timeout | undefined;
+
+    try {
+      const metrics = this.prisma.$metrics;
+      if (!metrics) throw new Error("Prisma metrics are not enabled");
+
+      const stats = await Promise.race([
+        readDbPoolStats(
+          metrics,
+          process.env.DATABASE_URL ?? env.DATABASE_URL,
+          runtimeEnvValue("DB_POOL_SATURATION_THRESHOLD"),
+        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Pool metrics timeout")), timeout);
+        }),
+      ]);
+
+      const usage = `${stats.busy}/${stats.limit} connections busy, ${stats.waiting} queries waiting`;
+      if (stats.saturated) {
+        appLogger.warn({ pool: stats }, "Database connection pool is saturated");
+      }
+      return {
+        check: {
+          status: stats.saturated ? "down" : "up",
+          message: stats.saturated
+            ? `Database connection pool saturated: ${usage}`
+            : `Database connection pool healthy: ${usage}`,
+          responseTime: Date.now() - startTime,
+        },
+        stats,
+      };
+    } catch (error) {
+      // Missing metrics are a monitoring gap, not evidence of saturation.
+      const reason = error instanceof Error ? error.message : "Unknown error";
+      appLogger.warn({ error: reason }, "Database pool metrics unavailable");
+      return {
+        check: {
+          status: "up",
+          message: `Pool saturation not evaluated: ${reason}`,
+          responseTime: Date.now() - startTime,
+        },
+        stats: null,
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -378,7 +445,12 @@ export class HealthService {
   private async dispatchAlerts(
     databaseCheck: HealthIndicatorResult,
     redisCheck: HealthIndicatorResult,
+    pool?: { check: HealthIndicatorResult; stats: DbPoolStats | null },
   ): Promise<void> {
+    if (pool?.check.status === "down") {
+      await this.alerts.dispatch("db_pool_saturation", pool.check.message, { ...pool.stats });
+    }
+
     if (databaseCheck.status === "down") {
       await this.alerts.dispatch("db_connection_failure", databaseCheck.message, {
         responseTime: databaseCheck.responseTime,
@@ -410,6 +482,10 @@ export class HealthService {
     const timestamp = new Date().toISOString();
     const uptime = Date.now() - this.startTime;
 
+    // Sampled first: the checks below run queries of their own, and on a small
+    // pool those would show up as saturation.
+    const databasePool = await this.checkDatabasePool();
+
     const [
       databaseCheck,
       indexerCheck,
@@ -430,7 +506,7 @@ export class HealthService {
       this.checkAdminSigningKey(),
     ]);
 
-    await this.dispatchAlerts(databaseCheck, redisCheck);
+    await this.dispatchAlerts(databaseCheck, redisCheck, databasePool);
 
     let status: "healthy" | "degraded" | "unhealthy" = "healthy";
 
@@ -445,6 +521,7 @@ export class HealthService {
       status = "unhealthy";
     } else if (
       redisCheck.status === "down"
+      || databasePool.check.status === "down"
       || ipfsCheck.status === "down"
       || databaseCheck.responseTime > 150
       || indexerCheck.responseTime > 150
@@ -486,6 +563,7 @@ export class HealthService {
       uptime,
       checks: {
         database: databaseCheck,
+        databasePool: databasePool.check,
         indexer: indexerCheck,
         stellar: stellarCheck,
         sorobanRpc: sorobanRpcCheck,
@@ -496,6 +574,7 @@ export class HealthService {
       },
       details: {
         databaseLatency: databaseCheck.responseTime,
+        databasePool: databasePool.stats,
         redisLatency: redisCheck.responseTime,
         indexerLagSeconds: indexerLagSeconds > 0 ? indexerLagSeconds : 0,
         lastProcessedLedger: latestLedger?.ledgerSequence ?? null,

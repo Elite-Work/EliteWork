@@ -47,10 +47,39 @@ export function getCooperativeAdmins(cooperativeId: string): Set<string> {
   return parsePairs(cooperativePairsRaw()).get(cooperativeId.trim().toLowerCase()) ?? new Set();
 }
 
+/** Cooperative IDs whose legacy allowlist includes `address` as an admin. */
+export function getCooperativeAdminCooperativeIds(address: string): string[] {
+  const wallet = address.trim().toLowerCase();
+  return [...parsePairs(cooperativePairsRaw())]
+    .filter(([, admins]) => admins.has(wallet))
+    .map(([cooperativeId]) => cooperativeId);
+}
+
 /** Wallet addresses registered as members of `cooperativeId` (lowercase). */
 export function getCooperativeMembers(cooperativeId: string): string[] {
   const set = parsePairs(cooperativeMembersRaw()).get(cooperativeId.trim().toLowerCase());
   return set ? [...set] : [];
+}
+
+/** All wallets associated with a cooperative: members plus cooperative admins. */
+export function getCooperativeMemberWallets(cooperativeId: string): string[] {
+  const id = cooperativeId.trim().toLowerCase();
+  const members = parsePairs(cooperativeMembersRaw()).get(id) ?? new Set<string>();
+  const admins = parsePairs(cooperativePairsRaw()).get(id) ?? new Set<string>();
+  return [...new Set([...members, ...admins])];
+}
+
+/** Cooperative IDs (lowercase) that a wallet belongs to as member or admin. */
+export function getCooperativeIdsForWallet(address: string): string[] {
+  const wallet = address.trim().toLowerCase();
+  if (!wallet) return [];
+  const ids = new Set<string>();
+  for (const source of [cooperativeMembersRaw(), cooperativePairsRaw()]) {
+    for (const [cooperativeId, wallets] of parsePairs(source)) {
+      if (wallets.has(wallet)) ids.add(cooperativeId);
+    }
+  }
+  return [...ids].sort();
 }
 
 /** True when `address` is a cooperative-admin of `cooperativeId`. */

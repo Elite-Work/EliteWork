@@ -1,3 +1,4 @@
+import { PrismaClient } from "@prisma/client";
 import { AdminAuditService } from "../services/adminAudit.service";
 import { encodeCursor } from "../lib/cursorPagination";
 
@@ -14,7 +15,7 @@ describe("AdminAuditService.list", () => {
         count: jest.fn().mockResolvedValue(0),
       },
     };
-    adminAuditService = new AdminAuditService(mockPrisma as any);
+    adminAuditService = new AdminAuditService(mockPrisma as unknown as Pick<PrismaClient, "adminActionAudit">);
   });
 
   it("defaults to cursor pagination ordered newest-first", async () => {
@@ -36,7 +37,7 @@ describe("AdminAuditService.list", () => {
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 21,
     });
-    expect(result.items).toEqual(records);
+    expect(result.items).toEqual([{ ...records[0], outcome: "SUCCESS" }]);
     expect(result.pageInfo).toEqual({ nextCursor: null, hasNextPage: false, limit: 20 });
     expect(result.pagination).toBeUndefined();
   });
@@ -58,6 +59,23 @@ describe("AdminAuditService.list", () => {
       cursor: { id: 5 },
       skip: 1,
     });
+  });
+
+  it("derives a failure outcome from failed action records", async () => {
+    mockPrisma.adminActionAudit.findMany.mockResolvedValue([
+      {
+        id: 8,
+        action: "FAILED_POST_API_ADMIN_STREAMS_ID_SUSPEND",
+        actorAddress: "GADMIN",
+        targetReference: "/api/admin/streams/:id/suspend",
+        note: "HTTP 409",
+        createdAt: new Date("2026-07-02T00:00:00Z"),
+      },
+    ]);
+
+    const result = await adminAuditService.list();
+
+    expect(result.items[0].outcome).toBe("FAILURE");
   });
 
   it("honors legacy page/limit params for backward compatibility", async () => {

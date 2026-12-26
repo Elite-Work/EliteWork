@@ -73,8 +73,15 @@ of the same key returns the cached response instead of inserting a second trade.
 
 A sustained pool-exhaustion condition is observable rather than silent:
 
-- `alertRegistry.ts` defines the `db_connection_pool_exhausted` / database
-  unreachable alert; a burst that trips `P2024` should be investigated there.
+- `GET /health` includes a `databasePool` check, with the numbers behind it in
+  `details.databasePool` (`busy`, `waiting`, `limit`, `utilization`). It is `down`
+  when queries are waiting for a connection or utilization reaches
+  `DB_POOL_SATURATION_THRESHOLD` (default `0.9`). That makes the overall status
+  `degraded`, not `unhealthy`, and does not affect `/health/ready`: pulling a busy
+  pod out of rotation would push its load onto the others.
+- The same condition sends a `db_pool_saturation` alert (see `alertRegistry.ts`).
+- If `limitSource` is `estimated`, set `connection_limit` on `DATABASE_URL` to get
+  an exact utilization figure.
 - Each surfaced error is logged with `operation` and `tradeId` so a spike can be
   traced back to the affected requests.
 

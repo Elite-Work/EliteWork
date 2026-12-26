@@ -26,10 +26,7 @@ export const lossBps = z
   .min(LOSS_BPS_MIN, `Cannot be below ${LOSS_BPS_MIN}`)
   .max(LOSS_BPS_MAX, `Cannot exceed ${LOSS_BPS_MAX}`);
 
-export const usdcAmount = z.union([
-  z.string().regex(USDC_AMOUNT_REGEX, "Invalid amount format"),
-  z.number().positive("Amount must be positive").transform(String),
-]);
+export const usdcAmount = z.string().regex(USDC_AMOUNT_REGEX, "Invalid amount format");
 
 export const createTradeInputSchema = z
   .object({
@@ -38,6 +35,8 @@ export const createTradeInputSchema = z
     amountUsdc: usdcAmount,
     buyerLossBps: lossBps.optional(),
     sellerLossBps: lossBps.optional(),
+    /** Off-chain commodity label, indexed for trade search (#504). */
+    commodity: z.string().trim().min(1, "Commodity is required").max(100, "Commodity must be 100 characters or fewer").optional(),
     description: z.string().optional(),
   })
   .superRefine((data, ctx) => {

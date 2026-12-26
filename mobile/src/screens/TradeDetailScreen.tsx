@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Share,
   StyleSheet,
   TextInput,
   Modal,
@@ -18,8 +19,12 @@ import type { Trade, TradeStatus } from '../types/trade';
 import { useTradeStore } from '../stores/tradeStore';
 import { useAuthStore } from '../stores/authStore';
 import { AdminErrorBanner } from '../components/AdminErrorBanner';
+import { CachedTradeBanner } from '../components/CachedTradeBanner';
 import { buildSupportMailto } from '../constants/support';
+import { buildTradeReceiptUrl } from '../api/trade';
 import type { AdminErrorView } from '../api/errors';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { useLargeTextLayout } from '../hooks/useLargeTextLayout';
 
 type Props = StackScreenProps<RootStackParamList, 'TradeDetail'>;
 
@@ -50,10 +55,20 @@ type TimelineStep = {
 };
 
 function InfoRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  const { isLargeText } = useLargeTextLayout();
+
   return (
-    <View style={styles.infoRow}>
+    <View style={[styles.infoRow, isLargeText && styles.infoRowLargeText]}>
       <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, mono && styles.mono]}>{value}</Text>
+      <Text
+        style={[
+          styles.infoValue,
+          mono && styles.mono,
+          isLargeText && styles.infoValueLargeText,
+        ]}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -110,8 +125,11 @@ function TradeTimeline({ trade }: { trade: Trade }) {
 export default function TradeDetailScreen({ route, navigation }: Props) {
   const { tradeId } = route.params;
   const insets = useSafeAreaInsets();
+  const { isOffline } = useNetworkStatus();
+  const { isLargeText } = useLargeTextLayout();
   const {
     currentTrade,
+    currentTradeIsCached,
     isLoading,
     errorView,
     lastActionErrorView,
@@ -204,6 +222,21 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
     );
   }, [tradeId, releaseFunds]);
 
+  // #501: hand the receipt link to the native iOS/Android share sheet so it
+  // can go out over any messaging app the device has installed.
+  const handleShareReceipt = useCallback(async () => {
+    const url = buildTradeReceiptUrl(tradeId);
+    try {
+      await Share.share({
+        title: 'Trade receipt',
+        message: `Trade receipt for #${tradeId}: ${url}`,
+        url,
+      });
+    } catch {
+      Alert.alert('Unable to share', 'The share sheet could not be opened.');
+    }
+  }, [tradeId]);
+
   const handleDisputeSubmit = useCallback(async () => {
     if (!disputeReason.trim()) {
       Alert.alert('Reason required', 'Please describe the issue before submitting a dispute.');
@@ -225,6 +258,12 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
     status === 'FUNDED' ||
     status === 'DELIVERED';
   const canUploadEvidence = status === 'DISPUTED';
+  // Receipts are only meaningful once a trade is completed or disputed.
+  const canShareReceipt = status === 'COMPLETED' || status === 'DISPUTED';
+
+  // Defense in depth: only treat a missing flag as "not cached" so older
+  // test/store mocks keep working without the new field.
+  const isShowingCachedTrade = currentTradeIsCached === true;
 
   if (isLoading && !currentTrade) {
     return (
@@ -251,12 +290,17 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
     // any action in the map (sign-out, retry, etc.) renders correctly.
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
+        <View
+          testID="trade-detail-header"
+          style={[styles.header, isLargeText && styles.headerStacked]}
+        >
+          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
             <Text style={styles.backText}>← Back</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Trade Detail</Text>
-          <View style={{ width: 60 }} />
+          <Text style={[styles.headerTitle, isLargeText && styles.headerTitleStacked]}>
+            Trade Detail
+          </Text>
+          {!isLargeText ? <View style={styles.headerSpacer} /> : null}
         </View>
         <View style={styles.bannerWrap}>
           <AdminErrorBanner
@@ -284,15 +328,23 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
+      <View
+        testID="trade-detail-header"
+        style={[styles.header, isLargeText && styles.headerStacked]}
+      >
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Trade Detail</Text>
-        <View style={{ width: 60 }} />
+        <Text style={[styles.headerTitle, isLargeText && styles.headerTitleStacked]}>
+          Trade Detail
+        </Text>
+        {!isLargeText ? <View style={styles.headerSpacer} /> : null}
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        testID="trade-detail-scroll"
+        contentContainerStyle={[styles.content, isLargeText && styles.contentLargeText]}
+      >
         {/* Status card */}
         <View style={styles.statusCard}>
           <Text style={styles.tradeIdText}>#{currentTrade.tradeId.slice(0, 12)}…</Text>
@@ -304,6 +356,18 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
             <Text style={styles.commodityText}>{currentTrade.commodity}{currentTrade.quantity ? ` — ${currentTrade.quantity} ${currentTrade.unit ?? ''}` : ''}</Text>
           )}
         </View>
+
+        {/* Cached trade banner: stays visible while saved data is shown,
+            then asks for a refresh once the device reconnects. */}
+        {isShowingCachedTrade ? (
+          <View style={styles.bannerWrap}>
+            <CachedTradeBanner
+              isOffline={isOffline}
+              isRefreshing={isLoading}
+              onRefresh={() => void fetchTrade(tradeId)}
+            />
+          </View>
+        ) : null}
 
         {/* Error banner — dual-slot display via `lastActionErrorView
             ?? errorView` above. Successful loads do NOT wipe a stale
@@ -416,7 +480,17 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
             </TouchableOpacity>
           )}
 
-          {!canDeposit && !canConfirm && !canRelease && !canDispute && !canUploadEvidence && (
+          {canShareReceipt && (
+            <TouchableOpacity
+              testID="trade-share-receipt"
+              style={[styles.actionBtn, styles.shareBtn]}
+              onPress={() => void handleShareReceipt()}
+            >
+              <Text style={styles.actionBtnText}>🧾 Share Receipt</Text>
+            </TouchableOpacity>
+          )}
+
+          {!canDeposit && !canConfirm && !canRelease && !canDispute && !canUploadEvidence && !canShareReceipt && (
             <Text style={styles.noActionsText}>No actions available for this trade status.</Text>
           )}
         </View>
@@ -430,37 +504,51 @@ export default function TradeDetailScreen({ route, navigation }: Props) {
         onRequestClose={() => setDisputeModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Initiate Dispute</Text>
-            <Text style={styles.modalBody}>Describe the issue with this trade:</Text>
-            <TextInput
-              style={styles.textInput}
-              multiline
-              numberOfLines={4}
-              placeholder="e.g. Goods arrived damaged, quantity mismatch…"
-              value={disputeReason}
-              onChangeText={setDisputeReason}
-              textAlignVertical="top"
-            />
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.cancelBtn]}
-                onPress={() => { setDisputeModalVisible(false); setDisputeReason(''); }}
+          <View style={[styles.modalCard, isLargeText && styles.modalCardLargeText]}>
+            <ScrollView
+              testID="trade-dispute-modal-scroll"
+              contentContainerStyle={styles.modalContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.modalTitle}>Initiate Dispute</Text>
+              <Text style={styles.modalBody}>Describe the issue with this trade:</Text>
+              <TextInput
+                testID="trade-dispute-reason-input"
+                style={styles.textInput}
+                multiline
+                numberOfLines={4}
+                placeholder="e.g. Goods arrived damaged, quantity mismatch…"
+                value={disputeReason}
+                onChangeText={setDisputeReason}
+                textAlignVertical="top"
+              />
+              <View
+                testID="trade-dispute-modal-actions"
+                style={[styles.modalActions, isLargeText && styles.modalActionsStacked]}
               >
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.submitBtn, actionLoading && styles.btnDisabled]}
-                onPress={handleDisputeSubmit}
-                disabled={actionLoading}
-              >
-                {actionLoading ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.submitBtnText}>Submit</Text>
-                )}
-              </TouchableOpacity>
-            </View>
+                <TouchableOpacity
+                  style={[styles.modalBtn, styles.cancelBtn]}
+                  onPress={() => { setDisputeModalVisible(false); setDisputeReason(''); }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel dispute"
+                >
+                  <Text style={styles.cancelBtnText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalBtn, styles.submitBtn, actionLoading && styles.btnDisabled]}
+                  onPress={handleDisputeSubmit}
+                  disabled={actionLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Submit dispute"
+                >
+                  {actionLoading ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.submitBtnText}>Submit</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -475,15 +563,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: '#fff',
     borderBottomWidth: 1,
     borderBottomColor: '#e0e8e0',
   },
-  backText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500', width: 60 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a' },
+  headerStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
+  backBtn: { minHeight: 44, minWidth: 60, justifyContent: 'center' },
+  backText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500', flexShrink: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a', flex: 1, textAlign: 'center' },
+  headerTitleStacked: { flex: 0, textAlign: 'left' },
+  headerSpacer: { width: 60 },
   content: { padding: 16, gap: 16 },
+  contentLargeText: { padding: 12, gap: 20 },
   statusCard: {
     backgroundColor: '#fff',
     borderRadius: 12,
@@ -495,11 +592,11 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
-  tradeIdText: { fontSize: 12, color: '#888', fontFamily: 'monospace' },
+  tradeIdText: { fontSize: 12, color: '#888', fontFamily: 'monospace', textAlign: 'center' },
   statusBadge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16 },
-  statusText: { fontSize: 13, fontWeight: '700' },
-  amountText: { fontSize: 28, fontWeight: '800', color: '#1a3a1a' },
-  commodityText: { fontSize: 14, color: '#555', marginTop: 4 },
+  statusText: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  amountText: { fontSize: 28, fontWeight: '800', color: '#1a3a1a', textAlign: 'center', flexShrink: 1 },
+  commodityText: { fontSize: 14, color: '#555', marginTop: 4, textAlign: 'center', flexShrink: 1 },
   bannerWrap: { paddingHorizontal: 0 },
   section: {
     backgroundColor: '#fff',
@@ -511,10 +608,12 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 1,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1a3a1a', marginBottom: 4 },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1a3a1a', marginBottom: 4, flexShrink: 1 },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
+  infoRowLargeText: { flexDirection: 'column', alignItems: 'stretch' },
   infoLabel: { fontSize: 13, color: '#888', flex: 1 },
   infoValue: { fontSize: 13, color: '#1a3a1a', flex: 2, textAlign: 'right' },
+  infoValueLargeText: { flex: 0, textAlign: 'left' },
   mono: { fontFamily: 'monospace', fontSize: 11 },
   timelineRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   timelineDot: {
@@ -539,16 +638,20 @@ const styles = StyleSheet.create({
   timelineLabelActive: { color: '#1a3a1a', fontWeight: '600' },
   actionBtn: {
     borderRadius: 10,
+    minHeight: 44,
     paddingVertical: 14,
+    paddingHorizontal: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   depositBtn: { backgroundColor: '#3B82F6' },
   confirmBtn: { backgroundColor: '#2d6a2d' },
   releaseBtn: { backgroundColor: '#14B8A6' },
   disputeBtn: { backgroundColor: '#DC2626' },
   evidenceBtn: { backgroundColor: '#2563EB' },
+  shareBtn: { backgroundColor: '#7C3AED' },
   btnDisabled: { opacity: 0.6 },
-  actionBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  actionBtnText: { color: '#fff', fontSize: 15, fontWeight: '600', textAlign: 'center' },
   noActionsText: { fontSize: 14, color: '#888', textAlign: 'center', paddingVertical: 8 },
   modalOverlay: {
     flex: 1,
@@ -559,11 +662,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    padding: 24,
-    gap: 12,
+    maxHeight: '90%',
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: 12,
   },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a' },
-  modalBody: { fontSize: 14, color: '#555' },
+  modalCardLargeText: {
+    paddingHorizontal: 16,
+    paddingTop: 20,
+  },
+  modalContent: { gap: 12, paddingBottom: 12 },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a', flexShrink: 1 },
+  modalBody: { fontSize: 14, color: '#555', flexShrink: 1 },
   textInput: {
     borderWidth: 1,
     borderColor: '#d0d8d0',
@@ -574,9 +684,10 @@ const styles = StyleSheet.create({
     minHeight: 100,
   },
   modalActions: { flexDirection: 'row', gap: 12 },
-  modalBtn: { flex: 1, borderRadius: 10, paddingVertical: 14, alignItems: 'center' },
+  modalActionsStacked: { flexDirection: 'column' },
+  modalBtn: { flex: 1, minHeight: 44, borderRadius: 10, paddingVertical: 14, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   cancelBtn: { backgroundColor: '#f0f4f0' },
-  cancelBtnText: { color: '#555', fontSize: 15, fontWeight: '600' },
+  cancelBtnText: { color: '#555', fontSize: 15, fontWeight: '600', textAlign: 'center' },
   submitBtn: { backgroundColor: '#DC2626' },
-  submitBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  submitBtnText: { color: '#fff', fontSize: 15, fontWeight: '600', textAlign: 'center' },
 });

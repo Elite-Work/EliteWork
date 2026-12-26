@@ -10,6 +10,7 @@ import {
   QuoteRequest,
   CachedQuote,
 } from "./quoteCache.service";
+import { recordPathPaymentQuoteOutcome } from "../lib/metrics";
 
 export interface PathPaymentQuoteResult {
   quotes: CachedQuote["quotes"];
@@ -55,9 +56,11 @@ export class PathPaymentService {
       sourceAssetIssuer,
     };
 
+    const startedAt = Date.now();
     // Check cache first
     const cached = await getCachedQuote(request);
     if (cached) {
+      recordPathPaymentQuoteOutcome(sourceAssetCode, "cache_hit", Date.now() - startedAt);
       return {
         quotes: cached.quotes,
         cached: true,
@@ -86,8 +89,12 @@ export class PathPaymentService {
       const destAssets = [new StellarSdk.Asset("USDC", usdcIssuer)];
 
       const paths = await this.circuitBreaker.call(() =>
-        retryAsync(() =>
-          server.strictSendPaths(sourceAsset, sourceAmount, destAssets).call(),
+        retryAsync(
+          () => server.strictSendPaths(sourceAsset, sourceAmount, destAssets).call(),
+          {
+            backoffMs: [1000, 2000, 4000, 8000],
+            operationName: "stellar.pathPaymentQuote",
+          },
         ),
       );
 
@@ -104,6 +111,12 @@ export class PathPaymentService {
       // Cache the result
       await setCachedQuote(request, quotes);
 
+      recordPathPaymentQuoteOutcome(
+        sourceAssetCode,
+        quotes.length > 0 ? "success" : "empty_routes",
+        Date.now() - startedAt,
+      );
+
       return {
         quotes,
         cached: false,
@@ -112,9 +125,19 @@ export class PathPaymentService {
       };
     } catch (error) {
       if (error instanceof CircuitBreakerOpenError) {
+        recordPathPaymentQuoteOutcome(
+          sourceAssetCode,
+          "circuit_open",
+          Date.now() - startedAt,
+        );
         appLogger.warn({ error }, "Path payment circuit breaker open");
         throw new Error("Payment service temporarily unavailable");
       }
+      recordPathPaymentQuoteOutcome(
+        sourceAssetCode,
+        "error",
+        Date.now() - startedAt,
+      );
       appLogger.error({ error }, "Path payment quote error");
       throw new Error("Failed to fetch path payment quotes");
     }

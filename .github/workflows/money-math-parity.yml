@@ -10,6 +10,8 @@ on:
       - "shared-test-fixtures/**"
       - "contracts/amana_escrow/src/lib.rs"
       - "contracts/amana_escrow/src/tests/bps_fuzz_tests.rs"
+      - "contracts/amana_escrow/tests/parity_money_math.rs"
+      - "docs/money-math-invariant-catalog.md"
       - ".github/workflows/money-math-parity.yml"
   pull_request:
     branches:
@@ -19,7 +21,12 @@ on:
       - "shared-test-fixtures/**"
       - "contracts/amana_escrow/src/lib.rs"
       - "contracts/amana_escrow/src/tests/bps_fuzz_tests.rs"
+      - "contracts/amana_escrow/tests/parity_money_math.rs"
+      - "docs/money-math-invariant-catalog.md"
       - ".github/workflows/money-math-parity.yml"
+
+permissions:
+  contents: read
 
 jobs:
   parity:
@@ -58,7 +65,7 @@ jobs:
 
       - name: TypeScript parity tests
         working-directory: frontend
-        run: pnpm jest --config jest.config.ts --testPathPattern='shared-test-fixtures.*money_math_parity' --verbose
+        run: pnpm exec jest --config jest.money-math.config.ts --runInBand --verbose
 
       - name: Parity check summary
         run: |

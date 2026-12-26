@@ -5,7 +5,9 @@ import { ALERT_REGISTRY, type AlertRouting } from "../config/alertRegistry";
 
 export type AlertType =
   | "db_connection_failure"
+  | "db_pool_saturation"
   | "redis_connection_failure"
+  | "redis_token_revocation_eviction_pressure"
   | "cache_unavailable"
   | "reconciliation_drift_warning"
   | "reconciliation_drift_critical"
@@ -18,6 +20,7 @@ export type AlertType =
   | "outbox_critical_gaps"
   | "outbox_scan_failed"
   | "synthetic_probe_failure"
+  | "evidence_mediator_probe_failure"
   | "pii_log_leak_detected";
 
 export interface AlertPayload {

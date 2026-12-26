@@ -6,6 +6,10 @@ Please report suspected security vulnerabilities privately through the repositor
 
 Do not open a public issue for a suspected vulnerability. Do not publish proof-of-concept code, transaction identifiers, credentials, or other exploit details before the maintainers have had a reasonable opportunity to investigate and coordinate a fix.
 
+## Compromised wallets and sessions
+
+If a participant's own wallet key, seed phrase, device or session may have been taken, that is an account incident rather than a vulnerability report. Maintainers handle it with the [compromised participant credentials runbook](docs/runbooks/compromised-participant-credentials.md). We will never ask for a seed phrase or secret key.
+
 ## What to expect
 
 Maintainers will acknowledge a report, assess severity and impact, and coordinate a remediation plan. They may request additional reproduction details or clarification. Status updates and remediation discussion will remain private until a fix and disclosure plan are agreed.

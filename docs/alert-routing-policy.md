@@ -54,6 +54,27 @@ allow re-paging on the very next run while the same break is being fixed.
 Add a `dedupeWindowMs` override in the registry for any alert type whose
 natural repeat interval doesn't match the default cooldown.
 
+### Pilot Transaction Failure Grouping
+
+Repeated pilot transaction failures are grouped in both Alertmanager
+([`infra/prometheus/alertmanager-slo.yml`](../infra/prometheus/alertmanager-slo.yml))
+and the backend alert dispatcher (`pilot_tx_repeated_failure` with
+`details.groupKey`) so a retry burst or RPC outage does not trigger one page per
+failed transaction:
+
+- **Owner**: Pilot Ops / Backend On-Call (`team: pilot-ops`, `owner: backend-oncall`)
+- **Alertmanager grouping keys**: `["alertname", "cooperative", "operation", "error_class"]`
+- **Grouping timers**: `group_wait: 45s`, `group_interval: 10m`, `repeat_interval: 2h`
+- **Backend dedupe window**: `dedupeWindowMs: 10m` scoped per `details.groupKey` (`<cooperative>:<operation>:<error_class>`)
+- **Thresholds** ([`infra/prometheus/pilot-tx-failure-rules.yml`](../infra/prometheus/pilot-tx-failure-rules.yml)):
+  - **Warning (`ticket`)**: `>= 3` failures in 5m (`for: 2m`)
+  - **Critical (`page`)**: `>= 10` failures in 5m OR `>= 15%` failure rate over 15m (`for: 3m`)
+- **Inhibition**: An active `severity=page` alert suppresses `severity=ticket`
+  alerts for the same `(alert_group, cooperative, operation)`.
+- **Privacy**: Grouping keys and alert annotations must contain only bounded
+  cohort/operation labels (`cooperative`, `operation`, `error_class`) — never
+  participant wallet addresses, trade IDs, phone numbers, or emails.
+
 ## 4. On-call and escalation
 
 There is no dedicated 24/7 on-call rotation yet; the escalation chain is the

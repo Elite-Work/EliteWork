@@ -63,6 +63,31 @@ Complete every item before flipping `pilot_program` to `on` for any cohort.
    and the support contact. Keep it to the allow-listed cohorts only.
 10. **Success metrics baseline** is recorded (the "before" numbers the gates in
     the next section are measured against).
+11. **Staging token liquidity is validated** before enabling pilot deposits (see
+    [Staging Token Liquidity Validation](#staging-token-liquidity-validation)).
+
+## Staging Token Liquidity Validation
+
+Before enabling `pilot_program` deposits in staging or promoting a pilot cohort,
+verify that staging escrow/treasury liquidity pools hold sufficient token
+liquidity and native XLM gas reserves:
+
+```bash
+STAGING_LIQUIDITY_POOL_ACCOUNTS="escrow-pool-1:<pubkey>,treasury-pool-1:<pubkey>" \
+  node scripts/validate-staging-liquidity.mjs --strict
+```
+
+- **Owner**: Treasury Ops & Platform Infra (`owner: treasury-ops`)
+- **Thresholds**:
+  - **Minimum token liquidity (FAIL / block deposits)**: `< 10,000` USDC (or configured `STAGING_LIQUIDITY_ASSET_CODE`) per pool, or missing trustline.
+  - **Warning token liquidity (WARN / top-up required)**: `< 25,000` units per pool.
+  - **Minimum XLM gas reserve (FAIL / block deposits)**: `< 50` XLM per pool.
+- **Privacy**: Output uses opaque pool labels and masked account fingerprints
+  (`G...XXXX`) — never raw participant addresses or secrets.
+- **Remediation**: If the validator exits `1`, do **not** enable `pilot_program`
+  deposits. Fund the affected staging pool via Friendbot / testnet faucet or
+  treasury top-up, confirm the asset trustline is established, and re-run until
+  it exits `0`.
 
 ## Launch (go live)
 

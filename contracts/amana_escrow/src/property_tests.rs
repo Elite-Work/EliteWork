@@ -571,7 +571,7 @@
             .register_stellar_asset_contract_v2(admin.clone())
             .address();
 
-        client.initialize(&admin, &usdc_id, &treasury, &1_000, &usdc_id); // 10% fee
+        client.initialize(&admin, &usdc_id, &treasury, &500, &usdc_id); // 5% fee
 
         let amount = 10_000_i128;
         let token_client = token::StellarAssetClient::new(&env, &usdc_id);
@@ -591,23 +591,23 @@
         // loss = 50% = 5000
         // seller bears: 5000 * 50% = 2500
         // seller_raw = 10000 - 2500 = 7500
-        // fee = 7500 * 10% = 750
-        // seller_net = 7500 - 750 = 6750
+        // fee = 7500 * 5% = 375
+        // seller_net = 7500 - 375 = 7125
         // buyer_refund = 2500
         assert_eq!(
             token.balance(&seller),
-            6_750,
-            "seller gets 67.5% with 50% loss, 50% sharing, 10% fee"
+            7_125,
+            "seller gets 71.25% with 50% loss, 50% sharing, 5% fee"
         );
         assert_eq!(token.balance(&buyer), 2_500, "buyer gets 25% refund");
         assert_eq!(
             client.get_accrued_fees(),
-            750,
-            "treasury gets 10% fee on seller portion"
+            375,
+            "treasury gets 5% fee on seller portion"
         );
 
         // Verify conservation
-        assert_eq!(6_750 + 2_500 + 750, amount, "conservation must hold");
+        assert_eq!(7_125 + 2_500 + 375, amount, "conservation must hold");
     }
 
     /// Comprehensive randomized test: 10+ random scenarios

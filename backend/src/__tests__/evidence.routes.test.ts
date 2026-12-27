@@ -52,6 +52,7 @@ describe("POST /evidence/video filename XSS sanitization (#486)", () => {
             tradeEvidence: {
                 findMany: jest.fn(),
                 create: createMock,
+                count: jest.fn().mockResolvedValue(0),
             },
         } as unknown as PrismaClient;
 

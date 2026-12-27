@@ -1,4 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 
 import AdminTradesBatchScreen from './AdminTradesBatchScreen';
 import { useAuthStore } from '../stores/authStore';
@@ -247,7 +248,6 @@ describe('AdminTradesBatchScreen', () => {
       }),
     );
 
-    const { Linking } = require('react-native');
     const navigation = { goBack: jest.fn(), navigate: jest.fn() };
     const { getByTestId, findByTestId } = render(
       <AdminTradesBatchScreen

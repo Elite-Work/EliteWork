@@ -72,6 +72,10 @@ export const ADMIN_REASON_CODES = {
   TREASURY_MAINTENANCE: "TREASURY_MAINTENANCE",
   CLAWBACK_DISBURSED_FUNDS: "CLAWBACK_DISBURSED_FUNDS",
   MANUAL_OVERRIDE: "MANUAL_OVERRIDE",
+  // Participant PII access/export/erasure by an administrator (issue #811).
+  PII_ACCESS: "PII_ACCESS",
+  PII_EXPORT: "PII_EXPORT",
+  PII_ERASURE: "PII_ERASURE",
 } as const;
 
 export type AdminReasonCode = keyof typeof ADMIN_REASON_CODES;

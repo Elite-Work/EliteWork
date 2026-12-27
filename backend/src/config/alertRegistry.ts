@@ -46,6 +46,13 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     description:
       "Redis is unreachable, failing auth/settlement paths closed and degrading caching, queues, and rate limiting.",
   },
+  redis_token_revocation_eviction_pressure: {
+    routing: "page",
+    runbookUrl: "docs/runbooks/redis-token-revocation-eviction.md",
+    description:
+      "Redis memory or eviction pressure threatens token-revocation denylist entries (revoked_jti:*).",
+    dedupeWindowMs: 10 * 60_000,
+  },
   cache_unavailable: {
     routing: "ticket",
     runbookUrl: "docs/runbooks/incident-response.md#severity-levels",
@@ -126,6 +133,20 @@ export const ALERT_REGISTRY: Record<AlertType, AlertRegistryEntry> = {
     // The scanner runs weekly; suppress repeat pages for the same
     // underlying gap until someone's had a chance to patch the denylist.
     dedupeWindowMs: 24 * 60 * 60_000,
+  },
+  push_provider_degraded: {
+    routing: "ticket",
+    runbookUrl: "docs/runbooks/push-notification-delivery.md",
+    description: "Push notification delivery latency or provider error rate exceeded threshold.",
+    dedupeWindowMs: 15 * 60_000,
+  },
+  pilot_tx_repeated_failure: {
+    routing: "page",
+    runbookUrl: "docs/alert-routing-policy.md#pilot-transaction-failure-grouping",
+    description: "Repeated pilot transaction failures detected for a cooperative/operation group.",
+    // Group bursts per (cooperative, operation, error_class) using details.groupKey
+    // and suppress duplicate pages for 10 minutes.
+    dedupeWindowMs: 10 * 60_000,
   },
 };
 

@@ -144,6 +144,7 @@ export interface AdminAuditEntry {
   actorAddress: string;
   targetReference: string | null;
   note: string | null;
+  outcome: "SUCCESS" | "FAILURE";
   createdAt: string;
 }
 

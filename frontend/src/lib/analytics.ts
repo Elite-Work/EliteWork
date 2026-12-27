@@ -6,30 +6,72 @@ type AnalyticsEvent = {
 };
 
 const REDACTED = "[REDACTED]";
-const SENSITIVE_KEYS = [
+
+// Key fragments are compared against the normalized key (lowercase, no
+// separators) so `tradeId`, `trade_id`, and `trade-id` are all covered.
+const SENSITIVE_KEY_FRAGMENTS = [
   "email",
   "name",
-  "firstName",
-  "lastName",
+  "firstname",
+  "lastname",
   "address",
   "phone",
-  "ip",
   "wallet",
   "token",
   "jwt",
   "session",
+  "tradeid",
+  "tradehash",
+  "tradereference",
+  "tradesignature",
+  "peerid",
+  "peerwallet",
+  "userid",
+  "accountid",
+  "publickey",
+  "privatekey",
+  "seedphrase",
+  "mnemonic",
+  "txhash",
+  "transactionhash",
+  "escrowid",
+  "orderid",
+  "authorization",
+  "password",
 ];
+const SENSITIVE_EXACT_KEYS = new Set(["ip"]);
 
 const EMAIL_REGEX = /\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/;
 const IP_REGEX = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
-const WALLET_REGEX = /\b0x[a-fA-F0-9]{40}\b|\b[46][a-zA-Z0-9]{48,56}\b/;
+const WALLET_REGEX =
+  /\b0x[a-fA-F0-9]{40}\b|\b[GS][A-Z2-7]{55}\b|\b[46][a-zA-Z0-9]{48,56}\b/;
+const UUID_REGEX =
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export function isSensitiveKey(key: string): boolean {
+  const normalized = normalizeKey(key);
+  if (SENSITIVE_EXACT_KEYS.has(normalized) || normalized.endsWith("ip")) {
+    return true;
+  }
+  return SENSITIVE_KEY_FRAGMENTS.some((fragment) => normalized.includes(fragment));
+}
+
+function containsSensitiveValue(value: string): boolean {
+  return (
+    EMAIL_REGEX.test(value) ||
+    IP_REGEX.test(value) ||
+    WALLET_REGEX.test(value) ||
+    UUID_REGEX.test(value)
+  );
+}
 
 function scrubValue(value: unknown): unknown {
   if (typeof value === "string") {
-    if (EMAIL_REGEX.test(value) || IP_REGEX.test(value) || WALLET_REGEX.test(value)) {
-      return REDACTED;
-    }
-    return value;
+    return containsSensitiveValue(value) ? REDACTED : value;
   }
 
   if (typeof value === "number" || typeof value === "boolean" || value === null || value === undefined) {
@@ -49,14 +91,86 @@ function scrubValue(value: unknown): unknown {
 
 export function scrubProperties(payload: AnalyticsPayload): AnalyticsPayload {
   return Object.entries(payload).reduce<AnalyticsPayload>((acc, [key, value]) => {
-    const lowerKey = key.toLowerCase();
-    if (SENSITIVE_KEYS.some((sensitiveKey) => lowerKey.includes(sensitiveKey))) {
+    if (isSensitiveKey(key)) {
       acc[key] = REDACTED;
     } else {
       acc[key] = scrubValue(value);
     }
     return acc;
   }, {});
+}
+
+const ID_PARENT_SEGMENTS = new Set([
+  "trades",
+  "disputes",
+  "evidence",
+  "streams",
+  "webhooks",
+  "goals",
+  "vaults",
+  "users",
+  "cooperatives",
+  "manifests",
+  "manifest",
+]);
+const STATIC_SEGMENTS = new Set([
+  "stats",
+  "bulk",
+  "search",
+  "history",
+  "bulk-import",
+  "preview",
+  "clawback",
+  "audit",
+  "pilot-register",
+  "health",
+  "balance",
+  "quote",
+  "transition",
+  "notes",
+  "watchlist",
+  "export",
+  "import",
+  "list",
+  "create",
+  "overview",
+]);
+
+/**
+ * Remove query strings and identifier-shaped path segments from an API
+ * endpoint before it is attached to an analytics event.
+ */
+export function sanitizeEndpoint(endpoint: string): string {
+  let origin = "";
+  let path = endpoint;
+  if (/^https?:\/\//i.test(endpoint)) {
+    try {
+      const parsed = new URL(endpoint);
+      origin = parsed.origin;
+      path = parsed.pathname;
+    } catch {
+      return REDACTED;
+    }
+  }
+  path = path.split(/[?#]/)[0] || "/";
+  const parts = path.split("/");
+  const sanitized = parts.map((segment, index) => {
+    if (!segment) return segment;
+    if (
+      UUID_REGEX.test(segment) ||
+      WALLET_REGEX.test(segment) ||
+      /^\d+$/.test(segment) ||
+      segment.length >= 20
+    ) {
+      return ":id";
+    }
+    const parent = (parts[index - 1] ?? "").toLowerCase();
+    if (ID_PARENT_SEGMENTS.has(parent) && !STATIC_SEGMENTS.has(segment.toLowerCase())) {
+      return ":id";
+    }
+    return segment;
+  });
+  return `${origin}${sanitized.join("/")}`;
 }
 
 function getAnalyticsProvider(): "plausible" | "custom" | "noop" {
@@ -135,7 +249,7 @@ export function trackFailure(errorType: string, metadata: AnalyticsPayload = {})
 
 export function trackApiFailure(endpoint: string, status: number, metadata: AnalyticsPayload = {}): void {
   trackEvent("api_failure", {
-    endpoint,
+    endpoint: sanitizeEndpoint(endpoint),
     status,
     ...scrubProperties(metadata),
   });
@@ -255,14 +369,13 @@ class AnalyticsService {
   }
 
   /**
-   * Mask sensitive strings to prevent PII leakage
+   * Mask sensitive strings to prevent PII/identifier leakage.
    */
   private maskString(str: string): string {
-    // Hash or truncate sensitive data
-    if (str.includes('@')) {
-      return '[EMAIL_MASKED]';
+    if (containsSensitiveValue(str)) {
+      return REDACTED;
     }
-    if (str.match(/\b\d{10,}\b/)) {
+    if (/\b\d{10,}\b/.test(str)) {
       return '[PHONE_MASKED]';
     }
     if (str.length > 100) {
@@ -272,20 +385,10 @@ class AnalyticsService {
   }
 
   /**
-   * Recursively mask sensitive data in objects
+   * Recursively scrub sensitive keys and identifier-shaped values.
    */
   private maskObject(obj: Record<string, unknown>): Record<string, unknown> {
-    const masked: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(obj)) {
-      if (typeof value === 'string') {
-        masked[key] = this.maskString(value);
-      } else if (typeof value === 'object' && value !== null) {
-        masked[key] = this.maskObject(value as Record<string, unknown>);
-      } else {
-        masked[key] = value;
-      }
-    }
-    return masked;
+    return scrubProperties(obj);
   }
 
   /**

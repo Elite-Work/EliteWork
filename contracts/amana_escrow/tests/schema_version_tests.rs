@@ -25,7 +25,7 @@ fn schema_version_is_recorded_on_initialize() {
     let (env, escrow) = setup();
     let client = EscrowContractClient::new(&env, &escrow);
     assert_eq!(client.get_schema_version(), CURRENT_SCHEMA_VERSION);
-    assert_eq!(client.get_schema_version(), 1);
+    assert_eq!(client.get_schema_version(), 2);
 }
 
 #[test]

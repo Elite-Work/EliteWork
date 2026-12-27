@@ -193,4 +193,64 @@ describe('EvidenceCaptureScreen camera fallback (#784)', () => {
     expect(config.headers.Authorization).toBe('Bearer token');
     expect(await findByText('Evidence Uploaded')).toBeTruthy();
   });
+
+  describe('Enlarged text support', () => {
+    it('stacks the header and media selector at large font scales', () => {
+      mockLargeText.mockReturnValue({ fontScale: 2, isLargeText: true });
+      const props = createProps();
+      const { getByTestId, getByRole, getByText } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      const headerStyle = StyleSheet.flatten(
+        getByTestId('evidence-header').props.style
+      );
+      expect(headerStyle.flexDirection).toBe('column');
+
+      const typeRowStyle = StyleSheet.flatten(
+        getByTestId('evidence-type-row').props.style
+      );
+      expect(typeRowStyle.flexDirection).toBe('column');
+
+      expect(getByRole('radio', { name: 'Video evidence type' })).toBeTruthy();
+      expect(getByRole('radio', { name: 'Photo evidence type' })).toBeTruthy();
+      expect(getByText('Upload Evidence')).toBeTruthy();
+      expect(getByText('Record Delivery Video')).toBeTruthy();
+    });
+
+    it('keeps guidance and captured text uncapped and scrollable', async () => {
+      mockLargeText.mockReturnValue({ fontScale: 2, isLargeText: true });
+      const alertSpy = jest.spyOn(Alert, 'alert');
+      const props = createProps();
+      const { getByTestId, getByText, getByRole } = render(
+        <EvidenceCaptureScreen {...props} />
+      );
+
+      expect(getByTestId('evidence-scroll')).toBeTruthy();
+      const hint = getByText(
+        'Record a video showing the goods and their condition. The driver should be present.'
+      );
+      expect(hint.props.numberOfLines).toBeUndefined();
+      expect(hint.props.allowFontScaling).not.toBe(false);
+
+      await act(async () => {
+        fireEvent.press(getByRole('button', { name: 'Tap to record a video' }));
+      });
+      const simulateBtn = alertSpy.mock.calls[0][2]?.find(
+        (b) => b.text === 'Simulate Capture'
+      );
+      act(() => {
+        simulateBtn?.onPress?.();
+      });
+
+      const capturedName = getByText(
+        new RegExp(`evidence-${mockTradeId}-.*\\.mp4`)
+      );
+      expect(capturedName.props.numberOfLines).toBeUndefined();
+      expect(capturedName.props.allowFontScaling).not.toBe(false);
+      expect(getByText('Ready to upload')).toBeTruthy();
+
+      alertSpy.mockRestore();
+    });
+  });
 });

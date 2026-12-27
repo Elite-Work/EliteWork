@@ -121,6 +121,11 @@ export const envSchema = z.object({
     .string()
     .default('false')
     .transform((value: string) => value.toLowerCase() === 'true'),
+  // Cumulative upload caps per account and per cooperative (issue #817).
+  // Separate from the per-wallet burst rate limit.
+  EVIDENCE_UPLOAD_QUOTA_WINDOW_MS: z.coerce.number().int().positive().max(31 * 24 * 60 * 60 * 1000).default(24 * 60 * 60 * 1000),
+  EVIDENCE_ACCOUNT_UPLOAD_LIMIT: z.coerce.number().int().positive().max(100000).default(50),
+  EVIDENCE_COOPERATIVE_UPLOAD_LIMIT: z.coerce.number().int().positive().max(100000).default(200),
   MANIFEST_PII_RETENTION_DAYS: z.coerce.number().default(30),
 
   // Soroban event listener
@@ -150,6 +155,9 @@ export const envSchema = z.object({
   // Webhooks
   WEBHOOK_URL: z.string().url().optional(),
   WEBHOOK_SECRET: z.string().optional(),
+  // Approved outbound webhook egress hosts (comma-separated; "*.example.com" / ".example.com" for subdomains).
+  // Empty means no destination is approved (fail-closed).
+  WEBHOOK_EGRESS_ALLOWLIST: z.string().default(''),
   // Ops alert webhook configuration
   ALERT_WEBHOOK_URL: z.string().url().optional(),
   ALERT_WEBHOOK_SECRET: z.string().optional(),

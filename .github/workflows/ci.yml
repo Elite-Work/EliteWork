@@ -54,6 +54,9 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       backend_code: ${{ steps.filter.outputs.backend_code }}
       mobile: ${{ steps.filter.outputs.mobile }}
+      mobile_deep_links: ${{ steps.filter.outputs.mobile_deep_links }}
+      mobile_release_config: ${{ steps.filter.outputs.mobile_release_config }}
+      openapi_clients: ${{ steps.filter.outputs.openapi_clients }}
       contracts: ${{ steps.filter.outputs.contracts }}
     steps:
       - name: Checkout
@@ -67,6 +70,7 @@ jobs:
             frontend:
               - 'frontend/**'
               - 'frontend/pnpm-lock.yaml'
+              - 'scripts/check-frontend-forms-a11y.mjs'
             frontend_visual:
               - 'frontend/src/**'
               - 'frontend/public/**'
@@ -96,10 +100,28 @@ jobs:
             mobile:
               - 'mobile/**'
               - 'mobile/pnpm-lock.yaml'
+            mobile_deep_links:
+              - 'mobile/**'
+              - 'frontend/public/.well-known/**'
+              - 'frontend/src/lib/links.ts'
+              - 'scripts/check-mobile-notification-deep-links.mjs'
+            mobile_release_config:
+              - 'mobile/**'
+              - 'scripts/check-mobile-release-network-config.mjs'
+              - '.github/workflows/**'
+            openapi_clients:
+              - 'backend/src/docs/openapi.json'
+              - 'backend/src/docs/openapi.yaml'
+              - 'frontend/src/lib/api/generated/**'
+              - 'mobile/src/api/generated/**'
+              - 'scripts/codegen-api-clients.mjs'
+              - 'scripts/check-openapi-client-drift.mjs'
             contracts:
               - 'contracts/**'
               - 'schemas/events/**'
               - 'scripts/check-contract-abi-drift.mjs'
+              - 'scripts/check-contract-test-coverage.mjs'
+              - 'scripts/contract-test-summary.mjs'
               - 'scripts/codegen-events.mjs'
               - 'scripts/check-contract-deployment-safety.sh'
               - 'scripts/check-storage-layout-gate.sh'
@@ -243,6 +265,10 @@ jobs:
               process.exit(1);
             }
           "
+
+      - name: Verify key frontend forms a11y coverage
+        if: needs.changes.outputs.frontend == 'true'
+        run: node ../scripts/check-frontend-forms-a11y.mjs
 
       - name: A11y axe audit (blocking)
         if: needs.changes.outputs.frontend == 'true'
@@ -443,6 +469,10 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost:5432/test
         run: pnpm exec prisma migrate deploy
 
+      - name: Validate migration compatibility
+        if: needs.changes.outputs.backend == 'true'
+        run: node ../scripts/check-migration-compat.mjs
+
       - name: Build
         if: needs.changes.outputs.backend_code == 'true'
         run: pnpm build
@@ -520,6 +550,10 @@ jobs:
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
         run: pnpm jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatterns='openapi\.(drift|docs)\.test' --verbose
 
+      - name: Detect breaking OpenAPI changes
+        if: needs.changes.outputs.backend_code == 'true'
+        run: node ../scripts/check-openapi-breaking-changes.mjs
+
       - name: Upload coverage report
         if: needs.changes.outputs.backend_code == 'true'
         uses: actions/upload-artifact@v4
@@ -573,9 +607,95 @@ jobs:
         if: needs.changes.outputs.mobile == 'true'
         run: pnpm test
 
+      # Issue #826 — validate notification deep links across iOS and Android
+      - name: Check notification deep links (iOS & Android)
+        if: needs.changes.outputs.mobile == 'true'
+        run: node ../scripts/check-mobile-notification-deep-links.mjs
+
+      # Issue #828 — verify mobile release network config guard and release profiles
+      - name: Check mobile release network configuration
+        if: needs.changes.outputs.mobile == 'true'
+        run: node ../scripts/check-mobile-release-network-config.mjs
+
       - name: Skip note (no mobile changes)
         if: needs.changes.outputs.mobile != 'true'
         run: echo "No mobile file changes detected, required gate passed."
+
+  # Issue #826 — deterministic notification deep-link verification across all
+  # supported mobile platforms (iOS & Android), triggered for mobile, web
+  # association (.well-known), and shared links changes without emulators or
+  # push credentials.
+  mobile-notification-deep-links:
+    name: Mobile Notification Deep Links (iOS & Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, scripts-tests]
+    if: needs.changes.outputs.mobile_deep_links == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate notification deep links across supported platforms
+        run: node scripts/check-mobile-notification-deep-links.mjs
+
+  # Issue #828 — fails mobile release builds when non-production network config
+  # (Stellar testnet/futurenet, localhost/cleartext/staging API, or E2E bypass)
+  # is selected, without requiring production secrets.
+  mobile-release-network-config:
+    name: Mobile Release Network Config Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, scripts-tests]
+    if: needs.changes.outputs.mobile_release_config == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check repository mobile release network config contract
+        run: node scripts/check-mobile-release-network-config.mjs
+
+      - name: Verify release mode rejects non-production config and accepts mainnet config
+        run: |
+          EXPO_PUBLIC_STELLAR_NETWORK=public \
+          EXPO_PUBLIC_API_URL=https://api.amanavault.app \
+            node scripts/check-mobile-release-network-config.mjs --release
+
+          if EXPO_PUBLIC_STELLAR_NETWORK=testnet \
+             EXPO_PUBLIC_API_URL=http://localhost:4000 \
+             node scripts/check-mobile-release-network-config.mjs --release; then
+            echo "::error::Expected mobile release config guard to reject testnet/localhost config"
+            exit 1
+          fi
+
+  # Issue #830 — verify generated frontend and mobile API clients match the
+  # canonical OpenAPI specification (`backend/src/docs/openapi.json`).
+  openapi-client-drift:
+    name: OpenAPI Generated Client Drift Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, scripts-tests]
+    if: needs.changes.outputs.openapi_clients == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check generated API clients match OpenAPI source
+        run: node scripts/check-openapi-client-drift.mjs
 
   mobile-e2e-ios:
     name: Mobile E2E Smoke — iOS
@@ -969,7 +1089,9 @@ jobs:
       # carries the inline #[cfg(test)] modules disappeared.
       - name: Verify contract test coverage
         if: needs.changes.outputs.contracts == 'true'
-        run: node ../../scripts/check-contract-test-coverage.mjs
+        run: |
+          mkdir -p ../../reports/contracts
+          node ../../scripts/check-contract-test-coverage.mjs --json ../../reports/contracts/coverage.json
 
       # Fails if the contract drops a function the backend's frozen ABI
       # snapshot depends on, or changes one of its return types.
@@ -988,7 +1110,32 @@ jobs:
       # integration suite in tests/*.rs.
       - name: Test (unit modules + integration suites)
         if: needs.changes.outputs.contracts == 'true'
-        run: cargo test --locked
+        run: |
+          set -o pipefail
+          mkdir -p ../../reports/contracts
+          cargo test --locked 2>&1 | tee ../../reports/contracts/cargo-test.log
+
+      # Issue #829 — publish deterministic contract test & coverage results
+      # directly to the pull request / workflow step summary (and artifact).
+      - name: Report contract test & coverage summary
+        if: always() && needs.changes.outputs.contracts == 'true' && hashFiles('reports/contracts/cargo-test.log', 'reports/contracts/coverage.json') != ''
+        run: |
+          node ../../scripts/contract-test-summary.mjs \
+            --test-output ../../reports/contracts/cargo-test.log \
+            --coverage-json ../../reports/contracts/coverage.json \
+            --output ../../reports/contracts/summary.json \
+            --markdown ../../reports/contracts/summary.md
+
+      - name: Upload contract test & coverage summary
+        if: always() && needs.changes.outputs.contracts == 'true' && hashFiles('reports/contracts/summary.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-test-summary
+          path: |
+            reports/contracts/summary.json
+            reports/contracts/summary.md
+            reports/contracts/coverage.json
+          retention-days: 14
 
       - name: Snapshots are current
         if: needs.changes.outputs.contracts == 'true'
@@ -1016,6 +1163,10 @@ jobs:
             echo "ERROR: WASM artifact not found at $WASM_FILE"
             exit 1
           fi
+
+      - name: Enforce WASM size budget
+        if: needs.changes.outputs.contracts == 'true'
+        run: node ../../scripts/check-wasm-size-budget.mjs --file target/wasm32-unknown-unknown/release/amana_escrow.wasm
 
       - name: Skip note (no contract changes)
         if: needs.changes.outputs.contracts != 'true'

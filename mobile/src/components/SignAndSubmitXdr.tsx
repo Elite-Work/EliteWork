@@ -9,6 +9,7 @@ import {
 
 import {
   signAndSubmitXdr,
+  waitForLedgerConfirmation,
   TransactionSigningError,
 } from '../services/freighterSigner';
 
@@ -23,7 +24,7 @@ export interface SignAndSubmitXdrProps {
   onSubmitted?: (hash: string) => void;
 }
 
-type Status = 'idle' | 'busy' | 'submitted' | 'error';
+type Status = 'idle' | 'busy' | 'submitted' | 'confirmed' | 'ledgerFailed' | 'error';
 
 /**
  * "Sign & submit" control that sits under an `unsignedXdr` card. It asks
@@ -52,6 +53,10 @@ export function SignAndSubmitXdr({
       setHash(result.hash);
       setStatus('submitted');
       onSubmitted?.(result.hash);
+      // Submission is not confirmation: track the ledger result separately (#788).
+      const outcome = await waitForLedgerConfirmation(result.hash);
+      if (outcome === 'confirmed') setStatus('confirmed');
+      else if (outcome === 'failed') setStatus('ledgerFailed');
     } catch (e: unknown) {
       setError(
         e instanceof TransactionSigningError
@@ -67,11 +72,12 @@ export function SignAndSubmitXdr({
     }
   }, [unsignedXdr, address, onSubmitted]);
 
-  const disabled = status === 'busy' || status === 'submitted';
+  const isSubmitted = status === 'submitted' || status === 'confirmed' || status === 'ledgerFailed';
+  const disabled = status === 'busy' || isSubmitted;
 
   return (
     <View style={styles.container}>
-      {status !== 'submitted' ? (
+      {!isSubmitted ? (
         <TouchableOpacity
           testID={`${testIDPrefix}-sign`}
           accessibilityRole="button"
@@ -91,9 +97,16 @@ export function SignAndSubmitXdr({
         </TouchableOpacity>
       ) : null}
 
-      {status === 'submitted' && hash ? (
+      {isSubmitted && hash ? (
         <View testID={`${testIDPrefix}-submitted`} accessibilityRole="alert">
           <Text style={styles.successTitle}>Transaction submitted</Text>
+          <Text testID={`${testIDPrefix}-ledger-status`} style={styles.label}>
+            {status === 'confirmed'
+              ? 'Confirmed on the ledger'
+              : status === 'ledgerFailed'
+                ? 'Failed on the ledger'
+                : 'Waiting for ledger confirmation…'}
+          </Text>
           <Text style={styles.label}>Transaction hash</Text>
           <Text style={styles.mono} selectable testID={`${testIDPrefix}-hash`}>
             {hash}

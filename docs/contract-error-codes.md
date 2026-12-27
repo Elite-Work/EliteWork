@@ -75,3 +75,8 @@ add the `ErrorCode` entry and a mapping case in the service.
 4. Add a `case` branch in `mapClawbackErrorCode()` in `contractClawbackError.service.ts`.
 5. Add a `#[should_panic(expected = "YOUR_CODE")]` test in `clawback_error_tests.rs`.
 6. Update this document.
+
+## Fee bounds and dispute funding (#796, #801)
+
+- `initialize` rejects `fee_bps > MAX_FEE_BPS` (500) with `fee_bps must not exceed MAX_FEE_BPS`; 0 is allowed.
+- `resolve_dispute` and every quorum settlement path reject `seller_gets_bps > 10_000` and panic with `InsufficientEscrowBalance` if the escrow's token balance is below the trade's funded amount.

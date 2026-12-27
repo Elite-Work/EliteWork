@@ -255,6 +255,7 @@ Key architectural decisions are documented as ADRs in [`docs/adr/`](./docs/adr):
 - [Secrets Policy & Rotation](./docs/secrets-policy.md) — secrets inventory (owner, location, max-age), rotation automation, and verification. Rotation reminders are opened automatically by [`.github/workflows/secrets-rotation-reminder.yml`](./.github/workflows/secrets-rotation-reminder.yml).
 - [Pilot Administrator Least Privilege](./docs/pilot-admin-least-privilege.md) — which role each pilot administrator action needs, how to grant, review and revoke access, and how to diagnose a refused request.
 - [PII Encryption at Rest](./docs/pii-encryption.md) — classified PII column inventory, app-layer envelope encryption design, blind-index search, key rotation procedure, and decrypt access logging.
+- [Participant Data Export, Deletion & On-Chain Permanence](./docs/participant-data-lifecycle.md) — self-service and operator privacy export/erasure workflows, off-chain vs. on-chain permanence boundaries, and recovery procedures.
 - [Software Bill of Materials (SBOM)](./docs/sbom.md) — CycloneDX SBOM generated for every release artifact via [`.github/workflows/sbom.yml`](./.github/workflows/sbom.yml), attached to GitHub Releases, with a weekly vulnerability diff scan.
 - [Golden Signals Dashboard](./docs/dashboards.md) — Grafana dashboard stored as code ([`infra/grafana/`](./infra/grafana)) covering API latency/traffic/errors and DB/queue saturation, with deploy annotations wired into staging deploys.
 - [Alert Routing Policy](./docs/alert-routing-policy.md) — page-vs-ticket severity rubric, runbook linkage enforced in CI, per-alert dedup windows, and the [monthly alert review log](./docs/alert-review-log.md).
@@ -263,6 +264,7 @@ Key architectural decisions are documented as ADRs in [`docs/adr/`](./docs/adr):
 - [Mediator Dispute Review](./docs/runbooks/mediator-dispute-review.md) — reviewing evidence, single-mediator and quorum decisions, and recovering a stuck dispute.
 - [Stale Event Ingestion](./docs/runbooks/stale-event-ingestion.md) — diagnosing a stalled Stellar event listener and reconciling trades with the chain.
 - [Failed PoD Pinning](./docs/runbooks/failed-pod-pinning.md) — recovering proof-of-delivery uploads that could not be pinned to IPFS.
+- [Path-Payment Quote Expiry & Slippage](./docs/path-payment-quote-expiry-and-slippage.md) — quote cache TTL rules, `BigInt` slippage bounds, transaction timeouts, and recovery cases.
 
 ## 🤝 Contributing
 

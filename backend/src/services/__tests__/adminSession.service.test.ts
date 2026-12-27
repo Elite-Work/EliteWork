@@ -110,6 +110,16 @@ describe("AdminSessionService", () => {
     expect(await AdminSessionService.get("b")).not.toBeNull();
   });
 
+  it("revokes every registered session for a wallet", async () => {
+    await AdminSessionService.register(record({ jti: "one", deviceHash: "device-a" }));
+    await AdminSessionService.register(record({ jti: "two", deviceHash: "device-b" }));
+
+    const removed = await AdminSessionService.revokeAllForWallet("GABC");
+    expect(removed.map((s) => s.jti).sort()).toEqual(["one", "two"]);
+    expect(await AdminSessionService.get("one")).toBeNull();
+    expect(await AdminSessionService.get("two")).toBeNull();
+  });
+
   it("revokes every session for a given device fingerprint", async () => {
     await AdminSessionService.register(record({ jti: "phone", deviceHash: "device-a" }));
     await AdminSessionService.register(record({ jti: "laptop", deviceHash: "device-b" }));

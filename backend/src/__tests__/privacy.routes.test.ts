@@ -5,6 +5,7 @@ import { errorHandler } from "../middleware/errorHandler";
 
 const mockExportUserData = jest.fn();
 const mockEraseUserData = jest.fn();
+const mockAdminActionAuditCreate = jest.fn();
 
 jest.mock("../services/privacy.service", () => ({
   exportUserData: mockExportUserData,
@@ -30,6 +31,7 @@ jest.mock("../middleware/admin.middleware", () => ({
 }));
 
 import { createPrivacyRouter } from "../routes/privacy.routes";
+import { appLogger } from "../middleware/logger";
 
 const USER = "GUSER";
 const TARGET = "GTARGET";
@@ -37,7 +39,11 @@ const TARGET = "GTARGET";
 function buildApp() {
   const app = express();
   app.use(express.json());
-  app.use(createPrivacyRouter());
+  app.use(
+    createPrivacyRouter({
+      adminActionAudit: { create: mockAdminActionAuditCreate },
+    } as unknown as Parameters<typeof createPrivacyRouter>[0]),
+  );
   app.use(errorHandler);
   return app;
 }
@@ -45,7 +51,10 @@ function buildApp() {
 describe("privacy routes", () => {
   const app = buildApp();
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAdminActionAuditCreate.mockResolvedValue({ id: 1 });
+  });
 
   describe.each([
     ["GET", "/users/me/export", mockExportUserData, { data: { profile: { walletAddress: USER } } }],
@@ -89,11 +98,21 @@ describe("privacy routes", () => {
 
       const response = await request(app)[method.toLowerCase() as "get" | "delete"](path)
         .set("x-test-user", USER)
-        .set("x-test-admin", "true");
+        .set("x-test-admin", "true")
+        .set("x-admin-reason-code", "PII_ACCESS");
 
       expect(response.status).toBe(200);
       expect(response.body).toEqual(payload);
       expect(service).toHaveBeenCalledWith(TARGET);
+      expect(mockAdminActionAuditCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            action: "ADMIN_PII_ACCESS",
+            actorAddress: USER.toLowerCase(),
+            targetReference: TARGET.toLowerCase(),
+          }),
+        }),
+      );
     });
 
     it("returns 400 when the service rejects the target wallet", async () => {
@@ -101,7 +120,8 @@ describe("privacy routes", () => {
 
       const response = await request(app)[method.toLowerCase() as "get" | "delete"](path)
         .set("x-test-user", USER)
-        .set("x-test-admin", "true");
+        .set("x-test-admin", "true")
+        .set("x-admin-reason-code", "PII_ACCESS");
 
       expect(response.status).toBe(400);
       expect(response.body.code).toBe(ErrorCode.VALIDATION_ERROR);
@@ -115,6 +135,78 @@ describe("privacy routes", () => {
       expect(unauthenticated.status).toBe(401);
       expect(nonAdmin.status).toBe(403);
       expect(service).not.toHaveBeenCalled();
+    });
+
+    it("requires a valid administrator reason code before returning participant PII", async () => {
+      const missingReason = await request(app)
+        .get(`/admin/privacy/users/${TARGET}/export`)
+        .set("x-test-user", USER)
+        .set("x-test-admin", "true");
+
+      expect(missingReason.status).toBe(400);
+      expect(service).not.toHaveBeenCalled();
+      expect(mockAdminActionAuditCreate).not.toHaveBeenCalled();
+
+      const invalidReason = await request(app)
+        .get(`/admin/privacy/users/${TARGET}/export`)
+        .set("x-test-user", USER)
+        .set("x-test-admin", "true")
+        .set("x-admin-reason-code", "NOT_A_REASON");
+
+      expect(invalidReason.status).toBe(400);
+      expect(service).not.toHaveBeenCalled();
+      expect(mockAdminActionAuditCreate).not.toHaveBeenCalled();
+    });
+
+    it("accepts the reason code from the query string and records it in the audit row", async () => {
+      mockExportUserData.mockResolvedValue({ data: {} });
+
+      const response = await request(app)
+        .get(`/admin/privacy/users/${TARGET}/export?reasonCode=DISPUTE_RESOLUTION`)
+        .set("x-test-user", USER)
+        .set("x-test-admin", "true");
+
+      expect(response.status).toBe(200);
+      expect(mockAdminActionAuditCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            action: "ADMIN_PII_ACCESS",
+            note: expect.stringContaining("DISPUTE_RESOLUTION"),
+          }),
+        }),
+      );
+    });
+
+    it("fails closed and does not return PII when the audit write fails", async () => {
+      mockAdminActionAuditCreate.mockRejectedValue(new Error("audit storage down"));
+
+      const response = await request(app)
+        .get(`/admin/privacy/users/${TARGET}/export`)
+        .set("x-test-user", USER)
+        .set("x-test-admin", "true")
+        .set("x-admin-reason-code", "PII_EXPORT");
+
+      expect(response.status).toBe(500);
+      expect(service).not.toHaveBeenCalled();
+      expect(response.body.message).toBe("Unable to record administrator PII access audit entry");
+      expect(JSON.stringify(response.body)).not.toContain("data");
+    });
+
+    it("does not log the raw participant identifier on audited access", async () => {
+      const infoSpy = jest.spyOn(appLogger, "info").mockImplementation(() => appLogger);
+      mockExportUserData.mockResolvedValue({ data: {} });
+
+      await request(app)
+        .get(`/admin/privacy/users/${TARGET}/export`)
+        .set("x-test-user", USER)
+        .set("x-test-admin", "true")
+        .set("x-admin-reason-code", "PII_ACCESS")
+        .expect(200);
+
+      const serializedLogs = JSON.stringify(infoSpy.mock.calls);
+      expect(serializedLogs).not.toContain(TARGET);
+      expect(serializedLogs).toContain("targetHash");
+      infoSpy.mockRestore();
     });
   });
 });

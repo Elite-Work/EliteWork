@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { tradeApi } from '../api/trade';
+import { offlineService } from '../services/offline.service';
 import { viewForError } from '../api/errorInterceptor';
 import { AdminErrorView } from '../api/errors';
 import {
@@ -20,10 +21,27 @@ function notifyStatusTransition(previous: Trade | null, next: Trade): void {
   void triggerTradeStatusHaptic(next.status);
 }
 
+/** Cache writes must never block or fail a live trade fetch/mutation. */
+function cacheTradeDetailBestEffort(trade: Trade): void {
+  try {
+    void Promise.resolve(offlineService.cacheTradeDetail(trade)).catch(
+      () => undefined,
+    );
+  } catch {
+    // Offline cache is an optional fallback; the live response is still valid.
+  }
+}
+
 interface TradeState {
   trades: Trade[];
   total: number;
   currentTrade: Trade | null;
+  /**
+   * True when `currentTrade` came from the local offline cache instead of a
+   * fresh server response. TradeDetail uses this to show the saved-data
+   * banner and ask for a refresh after reconnection.
+   */
+  currentTradeIsCached: boolean;
   isLoading: boolean;
 
   /**
@@ -82,6 +100,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   trades: [],
   total: 0,
   currentTrade: null,
+  currentTradeIsCached: false,
   isLoading: false,
   errorView: null,
   lastActionErrorView: null,
@@ -107,11 +126,13 @@ export const useTradeStore = create<TradeState>((set, get) => ({
     // user might still need to act on it. Only explicit (non-silent)
     // refreshes wipe the load-slot on entry. Don't "simplify" by
     // removing the conditional spread.
+    const existingTrade = get().currentTrade;
     set({ isLoading: true, ...(silent ? {} : { errorView: null }) });
     try {
       const trade = await tradeApi.getTrade(tradeId);
-      notifyStatusTransition(get().currentTrade, trade);
-      set({ currentTrade: trade, isLoading: false });
+      notifyStatusTransition(existingTrade, trade);
+      set({ currentTrade: trade, currentTradeIsCached: false, isLoading: false });
+      cacheTradeDetailBestEffort(trade);
     } catch (error: unknown) {
       if (silent) {
         // Leave both error slots untouched — the caller's mutation
@@ -121,6 +142,29 @@ export const useTradeStore = create<TradeState>((set, get) => ({
         set({ isLoading: false });
         return;
       }
+
+      // Offline/cold-start fallback: when the live fetch fails and a saved
+      // copy exists for this trade, show it with an explicit stale flag
+      // instead of the not-found/error state. The flag stays set until a
+      // refresh succeeds, so reconnecting changes the banner to "needs
+      // refresh" without hiding the fact that the data is old.
+      let cachedTrade: Trade | null = null;
+      try {
+        cachedTrade = await offlineService.getCachedTradeDetail(tradeId);
+      } catch {
+        cachedTrade = null;
+      }
+
+      if (cachedTrade && (!existingTrade || existingTrade.tradeId !== tradeId)) {
+        set({
+          currentTrade: cachedTrade,
+          currentTradeIsCached: true,
+          errorView: null,
+          isLoading: false,
+        });
+        return;
+      }
+
       set({ errorView: viewForError(error), isLoading: false });
     }
   },
@@ -142,7 +186,8 @@ export const useTradeStore = create<TradeState>((set, get) => ({
     try {
       const trade = await tradeApi.confirmDelivery(tradeId);
       notifyStatusTransition(get().currentTrade, trade);
-      set({ currentTrade: trade, isLoading: false });
+      set({ currentTrade: trade, currentTradeIsCached: false, isLoading: false });
+      cacheTradeDetailBestEffort(trade);
     } catch (error: unknown) {
       set({ lastActionErrorView: viewForError(error), isLoading: false });
     }
@@ -185,7 +230,8 @@ export const useTradeStore = create<TradeState>((set, get) => ({
     try {
       const trade = await tradeApi.initiateDispute(tradeId, reason);
       notifyStatusTransition(get().currentTrade, trade);
-      set({ currentTrade: trade, isLoading: false });
+      set({ currentTrade: trade, currentTradeIsCached: false, isLoading: false });
+      cacheTradeDetailBestEffort(trade);
     } catch (error: unknown) {
       set({ lastActionErrorView: viewForError(error), isLoading: false });
     }

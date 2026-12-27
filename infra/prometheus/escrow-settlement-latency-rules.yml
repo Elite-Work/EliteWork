@@ -1,0 +1,86 @@
+# escrow-settlement-latency-rules.yml
+#
+# Monitors escrow settlement confirmation latency (submission -> on-chain
+# confirmation) so Soroban RPC congestion, fee spikes, or stuck payout intents
+# alert operators before settlement SLAs degrade.
+#
+# Privacy: series carry only low-cardinality kind and outcome labels and never
+# include trade IDs, tx hashes, or participant identifiers.
+#
+# Runbook: docs/runbooks/escrow-settlement-latency.md
+
+groups:
+  - name: escrow_settlement_latency_recorded
+    interval: 30s
+    rules:
+      # P95 settlement confirmation latency in seconds over a 5m rolling window.
+      - record: escrow:settlement_confirmation_latency_p95:seconds5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(escrow_settlement_confirmation_latency_seconds_bucket{outcome="confirmed"}[5m])) by (le)
+          ) or vector(0)
+
+      # P99 settlement confirmation latency in seconds over a 5m rolling window.
+      - record: escrow:settlement_confirmation_latency_p99:seconds5m
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum(rate(escrow_settlement_confirmation_latency_seconds_bucket{outcome="confirmed"}[5m])) by (le)
+          ) or vector(0)
+
+      # Settlement confirmation throughput per second over a 5m window.
+      - record: escrow:settlement_confirmation_rate:rate5m
+        expr: |
+          sum(rate(escrow_settlement_confirmations_total{outcome="confirmed"}[5m]))
+            or vector(0)
+
+  - name: escrow_settlement_latency_alerts
+    rules:
+      - alert: EscrowSettlementConfirmationLatencyWarning
+        expr: |
+          escrow:settlement_confirmation_rate:rate5m > 0
+            and escrow:settlement_confirmation_latency_p95:seconds5m > 30
+        for: 5m
+        labels:
+          severity: ticket
+          owner: settlements-oncall
+          runbook: docs/runbooks/escrow-settlement-latency.md
+        annotations:
+          summary: "Escrow settlement confirmation latency p95 exceeded 30s"
+          description: >-
+            Settlement confirmation latency p95 is
+            {{ $value | humanizeDuration }} (> 30s warning threshold over 5m).
+            Inspect Soroban RPC latency, fee congestion, and pending PayoutIntent rows.
+
+      - alert: EscrowSettlementConfirmationLatencyCritical
+        expr: |
+          escrow:settlement_confirmation_rate:rate5m > 0
+            and escrow:settlement_confirmation_latency_p95:seconds5m > 120
+        for: 2m
+        labels:
+          severity: page
+          owner: settlements-oncall
+          runbook: docs/runbooks/escrow-settlement-latency.md
+        annotations:
+          summary: "Critical escrow settlement confirmation latency p95 (> 2m)"
+          description: >-
+            Settlement confirmation latency p95 reached
+            {{ $value | humanizeDuration }} (> 120s critical threshold over 5m).
+            Follow docs/runbooks/escrow-settlement-latency.md immediately.
+
+      - alert: EscrowSettlementConfirmationP99Spike
+        expr: |
+          escrow:settlement_confirmation_rate:rate5m > 0
+            and escrow:settlement_confirmation_latency_p99:seconds5m > 300
+        for: 5m
+        labels:
+          severity: ticket
+          owner: settlements-oncall
+          runbook: docs/runbooks/escrow-settlement-latency.md
+        annotations:
+          summary: "Tail escrow settlement confirmation latency p99 exceeded 5m"
+          description: >-
+            Settlement confirmation latency p99 is
+            {{ $value | humanizeDuration }} (> 300s tail threshold over 5m),
+            indicating stalled confirmations or delayed reconciliation sweeps.

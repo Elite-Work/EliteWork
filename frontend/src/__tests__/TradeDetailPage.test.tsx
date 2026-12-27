@@ -15,6 +15,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api";
 import { signTransaction } from "@stellar/freighter-api";
+import { DEFAULT_TIMEZONE } from "@/lib/tradeDeadline";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 

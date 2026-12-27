@@ -26,7 +26,9 @@ This folder is the user-facing interface for buyers, sellers, and mediators inte
 - Playwright visual regression testing
 - Jest unit/integration testing
 - Stellar wallet integration via Freighter
-- Privacy-first analytics instrumentation
+- Privacy-first analytics instrumentation (no wallet or trade identifiers)
+- Enforced Content-Security-Policy with per-request nonces
+  ([docs/content-security-policy.md](docs/content-security-policy.md))
 
 ## Getting Started
 
@@ -83,6 +85,14 @@ npm test
 npm run test:coverage
 npm run test:visual
 ```
+
+### Accessibility tests
+
+```bash
+pnpm test src/__tests__/accessibility
+```
+
+Runs the `jest-axe` suites. For the manual keyboard, screen reader and zoom pass on the buyer, seller and mediator flows, use the [accessibility QA checklist](../docs/accessibility-qa-checklist.md).
 
 ### Visual regression tests
 

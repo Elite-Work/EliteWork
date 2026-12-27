@@ -1,0 +1,5 @@
+{
+  "budgetBytes": 512000,
+  "baselineBytes": null,
+  "maxRegressionPercent": 5
+}

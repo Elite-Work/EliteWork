@@ -1379,7 +1379,7 @@
     // -----------------------------------------------------------------------
 
     #[test]
-    #[should_panic(expected = "fee_bps must not exceed 10000")]
+    #[should_panic(expected = "fee_bps must not exceed MAX_FEE_BPS")]
     fn test_initialize_rejects_fee_bps_over_10000() {
         let env = Env::default();
         env.mock_all_auths();
@@ -1393,20 +1393,7 @@
         client.initialize(&admin, &usdc_id, &treasury, &10_001_u32, &usdc_id);
     }
 
-    #[test]
-    fn test_initialize_accepts_fee_bps_at_boundary_10000() {
-        let env = Env::default();
-        env.mock_all_auths();
-        let contract_id = env.register(EscrowContract, ());
-        let client = EscrowContractClient::new(&env, &contract_id);
-        let admin = crate::test_fixture::admin_address(&env);
-        let usdc_id = env
-            .register_stellar_asset_contract_v2(admin.clone())
-            .address();
-        let treasury = Address::generate(&env);
-        // 10_000 bps (100%) is the maximum allowed — must not panic
-        client.initialize(&admin, &usdc_id, &treasury, &10_000_u32, &usdc_id);
-    }
+
 
     #[test]
     #[should_panic(expected = "buyer and seller must be different addresses")]

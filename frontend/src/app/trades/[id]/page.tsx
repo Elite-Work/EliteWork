@@ -11,14 +11,16 @@ import { useWallet } from "@/hooks/useWallet";
 import { api, ApiError } from "@/lib/api";
 import { apiConfig } from "@/lib/api";
 import { CopyButton } from "@/components/ui/CopyButton";
+import { DEFAULT_TIMEZONE } from "@/lib/tradeDeadline";
 
-function formatDate(dateString: string) {
+function formatDate(dateString: string, timezone: string = DEFAULT_TIMEZONE) {
   return new Date(dateString).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: timezone,
   });
 }
 

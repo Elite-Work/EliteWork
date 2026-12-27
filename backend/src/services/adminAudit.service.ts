@@ -10,7 +10,10 @@ export interface AdminActionAuditRecord {
   targetReference: string | null;
   note: string | null;
   createdAt: Date;
+  outcome: "SUCCESS" | "FAILURE";
 }
+
+type StoredAdminActionAuditRecord = Omit<AdminActionAuditRecord, "outcome">;
 
 export interface AdminAuditListParams {
   /** Opaque cursor from a previous page's pageInfo.nextCursor. Preferred over page/limit. */
@@ -32,6 +35,15 @@ export interface AdminAuditListResult extends CursorPageResult<AdminActionAuditR
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
+
+function addOutcome(
+  record: StoredAdminActionAuditRecord,
+): AdminActionAuditRecord {
+  return {
+    ...record,
+    outcome: record.action.startsWith("FAILED_") ? "FAILURE" : "SUCCESS",
+  };
+}
 
 export interface AuditChainVerificationResult {
   valid: boolean;
@@ -107,7 +119,7 @@ export class AdminAuditService {
       ]);
 
       return {
-        items,
+        items: items.map(addOutcome),
         pageInfo: { nextCursor: null, hasNextPage: page * limit < total, limit },
         pagination: {
           page,
@@ -118,12 +130,13 @@ export class AdminAuditService {
       };
     }
 
-    return paginateWithCursor<AdminActionAuditRecord>({
+    const result = await paginateWithCursor<StoredAdminActionAuditRecord>({
       findMany: (args) => this.prisma.adminActionAudit.findMany(args as any),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       cursor: params.cursor,
       limit,
     });
+    return { ...result, items: result.items.map(addOutcome) };
   }
 }
 

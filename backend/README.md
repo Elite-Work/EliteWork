@@ -97,6 +97,29 @@ npx jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatte
 CI runs this suite as a separate named step (`Admin auth regression suite`) so any
 regression in admin authentication causes CI to fail independently of the full test suite.
 
+## Cooperative member management
+
+Pilot cooperative profiles, their initial admin membership, invitations, and
+member roles are stored in PostgreSQL. Apply the migration with
+`npx prisma migrate deploy` before deploying this version. Registration creates
+the cooperative ID on the server and seeds the submitted Stellar wallet as its
+initial admin; protected management requests still require a valid wallet JWT
+and a persisted admin membership (or an existing cooperative/global admin
+allowlist entry). A caller-supplied cooperative ID alone never grants access.
+
+Authenticated endpoints:
+
+- `GET /cooperatives/mine` — cooperatives administered by the authenticated wallet.
+- `GET /cooperatives/invitations/mine` — pending invitations addressed to the authenticated wallet.
+- `GET /cooperatives/:id/management` — members and pending invitations.
+- `POST /cooperatives/:id/invitations` — body `{ "walletAddress": "G…", "role": "MEMBER" | "ADMIN" }`.
+- `POST /cooperatives/:id/invitations/:invitationId/accept` — invitation recipient accepts and gains the invited role.
+- `PATCH /cooperatives/:id/members/:walletAddress` — body `{ "role": "MEMBER" | "ADMIN" }`.
+
+Duplicate member/pending invitations and attempts to demote a cooperative's
+last admin return `409 Conflict`. Wallet addresses are validated as Stellar
+Ed25519 public keys. The UI for these actions is available at `/cooperative`.
+
 ## Notes
 
 - `prisma/` contains schema and seed logic for the backend database.

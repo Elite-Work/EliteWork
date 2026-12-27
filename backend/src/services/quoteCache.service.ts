@@ -16,6 +16,7 @@
 import { cacheGet, cacheSet } from "../lib/cache";
 import { appLogger } from "../middleware/logger";
 import { env } from "../config/env";
+import { recordPathPaymentSlippageCheck } from "../lib/metrics";
 
 const CACHE_KEY_PREFIX = "quote:path:";
 const DEFAULT_TTL_SECONDS = 30;
@@ -114,12 +115,18 @@ export function isQuoteWithinSlippage(
   freshDestinationAmount: string,
   maxSlippageBps: number = getMaxSlippageBps(),
 ): boolean {
-  if (cached.quotes.length === 0) return false;
+  if (cached.quotes.length === 0) {
+    recordPathPaymentSlippageCheck(cached.sourceAssetCode, "invalid");
+    return false;
+  }
 
   const cachedDest = BigInt(cached.quotes[0].destination_amount);
   const freshDest = BigInt(freshDestinationAmount);
 
-  if (freshDest === 0n) return false;
+  if (freshDest === 0n) {
+    recordPathPaymentSlippageCheck(cached.sourceAssetCode, "invalid");
+    return false;
+  }
 
   // Slippage = |fresh - cached| / fresh * 10_000
   const deviation =
@@ -128,8 +135,16 @@ export function isQuoteWithinSlippage(
       : (freshDest - cachedDest) * 10_000n;
 
   const slippageBps = deviation / freshDest;
+  const withinBounds = slippageBps <= BigInt(maxSlippageBps);
+  const clampedBps = slippageBps > 100_000n ? 100_000 : Number(slippageBps);
 
-  return slippageBps <= BigInt(maxSlippageBps);
+  recordPathPaymentSlippageCheck(
+    cached.sourceAssetCode,
+    withinBounds ? "accepted" : "rejected",
+    clampedBps,
+  );
+
+  return withinBounds;
 }
 
 /**

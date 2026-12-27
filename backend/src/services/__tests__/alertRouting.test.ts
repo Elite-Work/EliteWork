@@ -19,6 +19,7 @@ jest.mock("../../middleware/logger", () => ({
 const PAGE_ALERTS: AlertType[] = [
   "db_connection_failure",
   "redis_connection_failure",
+  "redis_token_revocation_eviction_pressure",
   "reconciliation_drift_critical",
   "reconciliation_job_failure",
   "admin_soroban_tx_failure",
@@ -26,6 +27,7 @@ const PAGE_ALERTS: AlertType[] = [
   "job_failure_rate_high",
   "outbox_critical_gaps",
   "synthetic_probe_failure",
+  "evidence_mediator_probe_failure",
 ];
 
 const TICKET_ALERTS: AlertType[] = [

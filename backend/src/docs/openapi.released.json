@@ -1,0 +1,6577 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Amana Backend API",
+    "version": "1.0.0",
+    "description": "OpenAPI coverage for the live Amana backend routes under `backend/src/routes`.\n\nAuthentication flow:\n1. Call `POST /auth/challenge` with a Stellar public key.\n2. Sign the returned challenge with the wallet.\n3. Exchange the signature at `POST /auth/verify` for a bearer token.\n4. Send `Authorization: Bearer <token>` to protected endpoints.\n\nJWT semantics enforced by middleware:\n- `iss` must match `JWT_ISSUER` (default `amana`)\n- `aud` must match `JWT_AUDIENCE` (default `amana-api`)\n- `jti` is required and checked against the revocation denylist\n  (revoked tokens are rejected — replay protection)\n- `iat` (issued-at) must be present and in the past\n- `exp` (expires-at) is enforced: expired tokens are rejected\n  (default TTL: 86400 s / 24 h, configurable via `JWT_EXPIRES_IN`)\n- `nbf` (not-before) must be present and not be in the future\n- Tokens signed with algorithms other than HS256 are rejected\n\nError code references in operation descriptions map to backend `ErrorCode` values in\n`backend/src/errors/errorCodes.ts`. Some route handlers still emit legacy `{ error }`\npayloads while centralized validation/runtime failures return `{ code, message, details }`.\n\n# API Versioning\n\nThe public API is served on two lanes that share identical behaviour:\n\n- **Versioned lane (current):** all paths below under the `api/v1` URL prefix,\n  e.g. `POST /api/v1/auth/login`.\n- **Legacy alias (deprecated):** the same paths without a version prefix, e.g.\n  `POST /auth/login`. Served for backwards compatibility with clients that have\n  not yet moved to `/api/v1`.\n\nThe legacy alias sends `Deprecation: true` and a `Sunset` header on every response;\nclient SDKs target `/api/v1`. Admin (`/admin`, `/api/admin`) and health (`/health`)\nroutes are internal/infra and are intentionally unversioned — they are out of scope\nfor the versioning policy in `docs/api-versioning.md`."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4000/api/v1",
+      "description": "Current versioned lane (recommended)"
+    },
+    {
+      "url": "http://localhost:4000",
+      "description": "Deprecated legacy alias (serves Deprecation/Sunset headers)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Health"
+    },
+    {
+      "name": "Auth"
+    },
+    {
+      "name": "Admin"
+    },
+    {
+      "name": "Wallet"
+    },
+    {
+      "name": "Users"
+    },
+    {
+      "name": "Trades"
+    },
+    {
+      "name": "Disputes"
+    },
+    {
+      "name": "Dispute Categories"
+    },
+    {
+      "name": "Manifest"
+    },
+    {
+      "name": "Evidence"
+    },
+    {
+      "name": "Audit Trail"
+    },
+    {
+      "name": "Treasury"
+    },
+    {
+      "name": "Goals"
+    },
+    {
+      "name": "Notifications"
+    },
+    {
+      "name": "Stellar"
+    },
+    {
+      "name": "Cooperatives"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "adminAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-admin-secret",
+        "description": "Secret key authentication for admin-only management routes."
+      }
+    },
+    "parameters": {
+      "TradeIdPath": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "description": "Trade identifier used by the backend route layer.",
+        "schema": {
+          "type": "string"
+        },
+        "example": 4294967297
+      },
+      "DisputeIdPath": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "description": "Trade identifier for the dispute.",
+        "schema": {
+          "type": "string"
+        },
+        "example": 4294967297
+      },
+      "DisputeCategoryIdPath": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "description": "Dispute category identifier.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "example": 1
+      },
+      "UserAddressPath": {
+        "in": "path",
+        "name": "address",
+        "required": true,
+        "description": "Stellar public key for the user profile being requested.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+      },
+      "EvidenceCidPath": {
+        "in": "path",
+        "name": "cid",
+        "required": true,
+        "description": "IPFS CID for the stored evidence object.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "bafybeigdyrzt6examplecid"
+      },
+      "AuditSignatureQuery": {
+        "in": "query",
+        "name": "signature",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Base64-encoded Ed25519 signature returned with a signed audit export."
+      },
+      "HistoryFormatQuery": {
+        "in": "query",
+        "name": "format",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "json",
+            "csv"
+          ],
+          "default": "json"
+        },
+        "description": "Select JSON events or a CSV export."
+      },
+      "HistorySignedQuery": {
+        "in": "query",
+        "name": "signed",
+        "required": false,
+        "schema": {
+          "type": "boolean",
+          "default": false
+        },
+        "description": "When true, include canonical payload and integrity metadata."
+      },
+      "PathPaymentSourceAmount": {
+        "in": "query",
+        "name": "sourceAmount",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "example": "1000"
+      },
+      "PathPaymentSourceAsset": {
+        "in": "query",
+        "name": "sourceAsset",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "example": "NGN"
+      },
+      "PathPaymentSourceAssetIssuer": {
+        "in": "query",
+        "name": "sourceAssetIssuer",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "example": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBC4"
+      },
+      "ListTradesStatusQuery": {
+        "in": "query",
+        "name": "status",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "CREATED",
+            "FUNDED",
+            "DELIVERED",
+            "RELEASED",
+            "DISPUTED",
+            "RESOLVED"
+          ]
+        }
+      },
+      "ListTradesCursorQuery": {
+        "in": "query",
+        "name": "cursor",
+        "required": false,
+        "description": "Opaque cursor from a previous response's `pageInfo.nextCursor`. Pass it back verbatim to load the next page. When `cursor` is sent (or `page` is omitted) the response uses the cursor envelope `{ items, pageInfo }`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ListTradesPageQuery": {
+        "in": "query",
+        "name": "page",
+        "required": false,
+        "deprecated": true,
+        "description": "Legacy offset pagination, kept only for un-migrated clients. Prefer `cursor`; offset requests receive a deprecation `Warning` header and a `pagination` object instead of `pageInfo`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      },
+      "ListTradesLimitQuery": {
+        "in": "query",
+        "name": "limit",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "ListTradesSortQuery": {
+        "in": "query",
+        "name": "sort",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "example": "createdAt:desc"
+      },
+      "ListTradesSearchQuery": {
+        "in": "query",
+        "name": "q",
+        "required": false,
+        "description": "Free-text search over the trade's commodity label and the counterparty display name, matched with the Supabase full-text index (websearch syntax). Blank values are treated as no filter.",
+        "schema": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "example": "maize"
+      },
+      "IncludeInactiveCategoriesQuery": {
+        "in": "query",
+        "name": "includeInactive",
+        "required": false,
+        "schema": {
+          "type": "boolean",
+          "default": false
+        },
+        "description": "Include inactive dispute categories in the response."
+      },
+      "IdempotencyKeyHeader": {
+        "in": "header",
+        "name": "Idempotency-Key",
+        "required": false,
+        "description": "Optional idempotency key cached for mutation requests for up to 24 hours.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "StreamIdPath": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "description": "Stream identifier. Must be alphanumeric with optional hyphens or underscores, max 128 characters.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "example": "stream-abc-123"
+      },
+      "FeatureNamePath": {
+        "in": "path",
+        "name": "name",
+        "required": true,
+        "description": "Feature flag name. Must be alphanumeric with optional dots, hyphens, or underscores, max 100 characters.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "example": "beta"
+      },
+      "NotificationIdPath": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "description": "In-app notification identifier. Must be a numeric string.",
+        "schema": {
+          "type": "string",
+          "pattern": "^\\d+$"
+        },
+        "example": "42"
+      }
+    },
+    "schemas": {
+      "InAppNotification": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "message",
+          "type",
+          "isRead",
+          "metadata",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 42
+          },
+          "title": {
+            "type": "string",
+            "example": "Trade funded"
+          },
+          "message": {
+            "type": "string",
+            "example": "Trade #4294967297 has been funded."
+          },
+          "type": {
+            "type": "string",
+            "description": "Notification job type set by the producer. Stored values are not enumerated in the backend.",
+            "example": "in_app"
+          },
+          "isRead": {
+            "type": "boolean",
+            "example": false
+          },
+          "metadata": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true,
+            "description": "Free-form context set by the notification producer. Shape varies by `type`."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotificationListResponse": {
+        "type": "object",
+        "required": [
+          "notifications",
+          "pagination",
+          "unreadCount"
+        ],
+        "properties": {
+          "notifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InAppNotification"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": [
+              "page",
+              "limit",
+              "total",
+              "totalPages"
+            ],
+            "properties": {
+              "page": {
+                "type": "integer",
+                "example": 1
+              },
+              "limit": {
+                "type": "integer",
+                "example": 20
+              },
+              "total": {
+                "type": "integer",
+                "example": 57
+              },
+              "totalPages": {
+                "type": "integer",
+                "example": 3
+              }
+            }
+          },
+          "unreadCount": {
+            "type": "integer",
+            "example": 5
+          }
+        }
+      },
+      "MessageResponse": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "Notification marked as read"
+          }
+        }
+      },
+      "NotificationReadAllResponse": {
+        "type": "object",
+        "required": [
+          "message",
+          "count"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "All notifications marked as read"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Number of notifications updated.",
+            "example": 5
+          }
+        }
+      },
+      "NotificationPreferences": {
+        "type": "object",
+        "description": "Map of event key to the channels that should receive that event. Channels are limited to `email`, `push`, `in-app` and `sms`, with at most four per event. Event keys are not enumerated by the backend; the example keys are illustrative.",
+        "additionalProperties": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "enum": [
+              "email",
+              "push",
+              "in-app",
+              "sms"
+            ]
+          }
+        },
+        "example": {
+          "trade-funded": [
+            "email",
+            "push"
+          ],
+          "trade-released": [
+            "in-app",
+            "sms"
+          ]
+        }
+      },
+      "NotificationPreferencesResponse": {
+        "type": "object",
+        "required": [
+          "preferences",
+          "phoneNumber"
+        ],
+        "properties": {
+          "preferences": {
+            "$ref": "#/components/schemas/NotificationPreferences"
+          },
+          "phoneNumber": {
+            "type": "string",
+            "nullable": true,
+            "example": "+2348012345678"
+          }
+        }
+      },
+      "NotificationPreferencesUpdateResponse": {
+        "type": "object",
+        "required": [
+          "preferences"
+        ],
+        "properties": {
+          "preferences": {
+            "$ref": "#/components/schemas/NotificationPreferences"
+          }
+        }
+      },
+      "SmsSettingsRequest": {
+        "type": "object",
+        "required": [
+          "phoneNumber"
+        ],
+        "properties": {
+          "phoneNumber": {
+            "type": "string",
+            "pattern": "^\\+[1-9]\\d{7,14}$",
+            "description": "E.164 phone number. Surrounding whitespace is trimmed before validation. No per-country validation is applied; the SMS provider reports invalid numbers.",
+            "example": "+2348012345678"
+          }
+        }
+      },
+      "PilotRegisterRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "adminWallet",
+          "contactEmail",
+          "region"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Northern Farmers Alliance"
+          },
+          "adminWallet": {
+            "type": "string",
+            "example": "GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVWGS"
+          },
+          "contactEmail": {
+            "type": "string",
+            "format": "email",
+            "example": "admin@northernfarmers.org"
+          },
+          "region": {
+            "type": "string",
+            "example": "Kaduna"
+          },
+          "description": {
+            "type": "string",
+            "example": "Regional grain producers cooperative"
+          },
+          "estimatedMembers": {
+            "type": "integer",
+            "example": 120
+          }
+        }
+      },
+      "PilotCooperativeRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "adminWallet",
+          "contactEmail",
+          "region",
+          "trialPeriod",
+          "isTrialPeriod",
+          "trialDays",
+          "trialEndsAt",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "coop-pilot-12345"
+          },
+          "name": {
+            "type": "string",
+            "example": "Northern Farmers Alliance"
+          },
+          "adminWallet": {
+            "type": "string",
+            "example": "ga7qynf7sowq3glr2bgmzehxavirza4kvwltjjfc7mgxua74p7ujvwgs"
+          },
+          "contactEmail": {
+            "type": "string",
+            "example": "admin@northernfarmers.org"
+          },
+          "region": {
+            "type": "string",
+            "example": "Kaduna"
+          },
+          "description": {
+            "type": "string",
+            "example": "Regional grain producers cooperative"
+          },
+          "estimatedMembers": {
+            "type": "integer",
+            "example": 120
+          },
+          "trialPeriod": {
+            "type": "boolean",
+            "example": true
+          },
+          "isTrialPeriod": {
+            "type": "boolean",
+            "example": true
+          },
+          "trialDays": {
+            "type": "integer",
+            "example": 90
+          },
+          "trialEndsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "example": "ACTIVE"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "example": {
+          "error": "Unauthorized"
+        }
+      },
+      "AppErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "VALIDATION_ERROR",
+              "AUTH_ERROR",
+              "DOMAIN_ERROR",
+              "INFRA_ERROR",
+              "NOT_FOUND",
+              "INTERNAL_ERROR",
+              "CLAWBACK_TOO_LARGE",
+              "CLAWBACK_INVALID_AMOUNT",
+              "SUBMISSION_VALIDATION_ERROR",
+              "SUBMISSION_NETWORK_ERROR",
+              "SUBMISSION_CONTRACT_ERROR",
+              "SUBMISSION_AUTHORIZATION_ERROR"
+            ],
+            "description": "Error code classifying the failure type. Submission error codes:\n- `SUBMISSION_VALIDATION_ERROR`: Malformed transaction XDR (400)\n- `SUBMISSION_NETWORK_ERROR`: Network timeout, connection refused, or rate limiting (429/502/503/504)\n- `SUBMISSION_CONTRACT_ERROR`: Smart contract rejected the transaction (404/502)\n- `SUBMISSION_AUTHORIZATION_ERROR`: Transaction was not authorized (401/403)"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "oneOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "details"
+        ],
+        "example": {
+          "code": "VALIDATION_ERROR",
+          "message": "Validation failed",
+          "details": [
+            {
+              "path": "body.amountUsdc",
+              "message": "Invalid amount format"
+            }
+          ]
+        }
+      },
+      "StreamStatus": {
+        "type": "string",
+        "description": "Lifecycle state of a vested token stream. ACTIVE and SUSPENDED are live\nstates an admin may terminate from; TERMINATED and COMPLETED are terminal.",
+        "enum": [
+          "ACTIVE",
+          "SUSPENDED",
+          "TERMINATED",
+          "COMPLETED"
+        ]
+      },
+      "StreamTerminateRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Operator-supplied reason, stored on the stream and in the admin audit log."
+          },
+          "unsignedTxXdr": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Base64 unsigned Soroban transaction XDR for the on-chain terminate\ncall. When present it is signed with the admin key and returned as\n`signedTxXdr`; when absent only the backend transition is performed."
+          }
+        },
+        "example": {
+          "reason": "Recipient offboarded"
+        }
+      },
+      "StreamTerminateResponse": {
+        "type": "object",
+        "properties": {
+          "streamId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StreamStatus"
+          },
+          "previousStatus": {
+            "$ref": "#/components/schemas/StreamStatus"
+          },
+          "terminatedBy": {
+            "type": "string",
+            "description": "Wallet address of the admin who terminated the stream."
+          },
+          "terminatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "signedTxXdr": {
+            "type": "string",
+            "nullable": true,
+            "description": "Signed transaction XDR; null when no unsigned XDR was supplied."
+          },
+          "unclaimed": {
+            "type": "string",
+            "description": "Unclaimed vested amount at the moment of termination."
+          },
+          "reversible": {
+            "type": "boolean",
+            "description": "Always false — termination cannot be undone."
+          }
+        },
+        "required": [
+          "streamId",
+          "status",
+          "previousStatus",
+          "terminatedBy",
+          "terminatedAt",
+          "reversible"
+        ],
+        "example": {
+          "streamId": "stream-abc-123",
+          "status": "TERMINATED",
+          "previousStatus": "ACTIVE",
+          "terminatedBy": "GADMIN000000000000000000000000000000000000000000000000",
+          "terminatedAt": "2026-07-30T12:00:00.000Z",
+          "reason": "Recipient offboarded",
+          "signedTxXdr": null,
+          "unclaimed": "7500",
+          "reversible": false
+        }
+      },
+      "VestingState": {
+        "type": "string",
+        "description": "Derived from `claimed` vs. `totalVested` — independent of the stream's\nlifecycle `status`, since e.g. a SUSPENDED stream may already be\nfully vested.",
+        "enum": [
+          "not_started",
+          "vesting",
+          "fully_vested"
+        ]
+      },
+      "AdminStreamSummary": {
+        "type": "object",
+        "properties": {
+          "streamId": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StreamStatus"
+          },
+          "vestingState": {
+            "$ref": "#/components/schemas/VestingState"
+          },
+          "totalVested": {
+            "type": "string"
+          },
+          "claimed": {
+            "type": "string"
+          },
+          "unclaimed": {
+            "type": "string"
+          },
+          "pendingClawback": {
+            "type": "string"
+          },
+          "adminTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "streamId",
+          "recipient",
+          "status",
+          "vestingState",
+          "totalVested",
+          "claimed",
+          "unclaimed",
+          "pendingClawback",
+          "adminTags",
+          "createdAt",
+          "updatedAt"
+        ],
+        "example": {
+          "streamId": "stream-abc-123",
+          "recipient": "GRECIPIENT000000000000000000000000000000000000000000",
+          "status": "ACTIVE",
+          "vestingState": "vesting",
+          "totalVested": "10000",
+          "claimed": "2500",
+          "unclaimed": "7500",
+          "pendingClawback": "0",
+          "adminTags": [
+            "high-value"
+          ],
+          "createdAt": "2026-07-01T00:00:00.000Z",
+          "updatedAt": "2026-07-05T00:00:00.000Z"
+        }
+      },
+      "AdminStreamListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminStreamSummary"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "page",
+              "limit",
+              "total",
+              "totalPages"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ]
+      },
+      "StreamClawbackPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d+$",
+            "description": "Requested clawback amount as a positive integer string."
+          }
+        },
+        "required": [
+          "amount"
+        ],
+        "example": {
+          "amount": "3000"
+        }
+      },
+      "StreamClawbackPreviewResponse": {
+        "type": "object",
+        "properties": {
+          "streamId": {
+            "type": "string"
+          },
+          "remainingVested": {
+            "type": "string",
+            "description": "The stream's actual unclaimed vested balance before this clawback."
+          },
+          "requestedClawback": {
+            "type": "string"
+          },
+          "postClawbackBalance": {
+            "type": "string",
+            "description": "remainingVested minus requestedClawback."
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "streamId",
+          "remainingVested",
+          "requestedClawback",
+          "postClawbackBalance",
+          "preview",
+          "timestamp"
+        ],
+        "example": {
+          "streamId": "stream-abc-123",
+          "remainingVested": "7500",
+          "requestedClawback": "3000",
+          "postClawbackBalance": "4500",
+          "preview": true,
+          "timestamp": "2026-07-30T12:00:00.000Z"
+        }
+      },
+      "StreamLockRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Operator-supplied reason for the maintenance lock."
+          }
+        },
+        "example": {
+          "reason": "Scheduled database migration"
+        }
+      },
+      "StreamLockResponse": {
+        "type": "object",
+        "properties": {
+          "streamId": {
+            "type": "string"
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Always true for a successful lock."
+          },
+          "lockedBy": {
+            "type": "string",
+            "description": "Wallet address of the admin who locked the stream."
+          },
+          "lockedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "streamId",
+          "locked",
+          "lockedBy",
+          "lockedAt"
+        ],
+        "example": {
+          "streamId": "stream-abc-123",
+          "locked": true,
+          "lockedBy": "GADMIN000000000000000000000000000000000000000000000000",
+          "lockedAt": "2026-07-30T12:00:00.000Z",
+          "reason": "Scheduled database migration"
+        }
+      },
+      "StreamUnlockRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Optional note for the unlock action."
+          }
+        },
+        "example": {
+          "reason": "Maintenance complete"
+        }
+      },
+      "StreamUnlockResponse": {
+        "type": "object",
+        "properties": {
+          "streamId": {
+            "type": "string"
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Always false for a successful unlock."
+          },
+          "unlockedBy": {
+            "type": "string",
+            "description": "Wallet address of the admin who unlocked the stream."
+          },
+          "unlockedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "streamId",
+          "locked",
+          "unlockedBy",
+          "unlockedAt"
+        ],
+        "example": {
+          "streamId": "stream-abc-123",
+          "locked": false,
+          "unlockedBy": "GADMIN000000000000000000000000000000000000000000000000",
+          "unlockedAt": "2026-07-30T12:00:00.000Z",
+          "reason": null
+        }
+      },
+      "AuthChallengeRequest": {
+        "type": "object",
+        "properties": {
+          "walletAddress": {
+            "type": "string",
+            "description": "Stellar Ed25519 public key."
+          }
+        },
+        "required": [
+          "walletAddress"
+        ],
+        "example": {
+          "walletAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+        }
+      },
+      "AuthChallengeResponse": {
+        "type": "object",
+        "properties": {
+          "challenge": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge"
+        ],
+        "example": {
+          "challenge": "amana:login:1742794421:7ced1c65a9a44a7d"
+        }
+      },
+      "AuthVerifyRequest": {
+        "type": "object",
+        "properties": {
+          "walletAddress": {
+            "type": "string"
+          },
+          "signedChallenge": {
+            "type": "string",
+            "description": "Base64url wallet signature for the issued challenge."
+          }
+        },
+        "required": [
+          "walletAddress",
+          "signedChallenge"
+        ],
+        "example": {
+          "walletAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+          "signedChallenge": "vj3mDq2F8wYl9d3r2rYzQhC7Z7Cexample"
+        }
+      },
+      "AuthVerifyResponse": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "JWT bearer token for subsequent API calls."
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "example": {
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example"
+        }
+      },
+      "LogoutResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "example": {
+          "message": "Logged out successfully"
+        }
+      },
+      "HealthIndicator": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "responseTime": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "responseTime"
+        ]
+      },
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "degraded",
+              "unhealthy"
+            ]
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "uptime": {
+            "type": "number"
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "redis": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "indexer": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "stellar": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "ipfs": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "config": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              }
+            },
+            "required": [
+              "database",
+              "indexer",
+              "stellar",
+              "ipfs",
+              "redis",
+              "config"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "databaseLatency": {
+                "type": "number"
+              },
+              "redisLatency": {
+                "type": "number"
+              },
+              "indexerLagSeconds": {
+                "type": "number"
+              },
+              "lastProcessedLedger": {
+                "type": "integer",
+                "nullable": true
+              },
+              "stellarNetwork": {
+                "type": "string"
+              },
+              "ipfsGateway": {
+                "type": "string"
+              },
+              "missingEnvVars": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "databaseLatency",
+              "redisLatency",
+              "indexerLagSeconds",
+              "lastProcessedLedger",
+              "stellarNetwork",
+              "ipfsGateway",
+              "missingEnvVars"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "timestamp",
+          "uptime",
+          "checks",
+          "details"
+        ]
+      },
+      "LivenessResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "alive"
+            ]
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "status",
+          "timestamp"
+        ]
+      },
+      "ReadinessResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_ready"
+            ]
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "redis": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              },
+              "indexer": {
+                "$ref": "#/components/schemas/HealthIndicator"
+              }
+            },
+            "required": [
+              "database",
+              "redis",
+              "indexer"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "timestamp"
+        ]
+      },
+      "WalletBalanceResponse": {
+        "type": "object",
+        "properties": {
+          "balance": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "balance",
+          "asset"
+        ],
+        "example": {
+          "balance": "150.50",
+          "asset": "USDC"
+        }
+      },
+      "PathPaymentRoute": {
+        "type": "object",
+        "additionalProperties": true,
+        "example": {
+          "source_amount": "1000",
+          "source_asset_type": "native",
+          "source_asset_code": "NGN",
+          "destination_amount": "1",
+          "destination_asset_type": "credit_alphanum4",
+          "destination_asset_code": "USDC",
+          "path": []
+        }
+      },
+      "PathPaymentQuoteResponse": {
+        "type": "object",
+        "properties": {
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PathPaymentRoute"
+            }
+          }
+        },
+        "required": [
+          "routes"
+        ]
+      },
+      "ReputationEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "impact",
+          "impactLabel",
+          "timestamp",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "number"
+          },
+          "impactLabel": {
+            "type": "string",
+            "description": "Signed display form of `impact`, e.g. `+5` or `-10`."
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "trade_completed",
+              "trade_initiated",
+              "dispute_initiated",
+              "dispute_resolved",
+              "dispute_involved",
+              "account_created"
+            ]
+          }
+        }
+      },
+      "ReputationResponse": {
+        "type": "object",
+        "required": [
+          "trustScore",
+          "totalTrades",
+          "completedTrades",
+          "disputedTrades",
+          "successRate",
+          "history"
+        ],
+        "properties": {
+          "trustScore": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "totalTrades": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedTrades": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disputedTrades": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "successRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/ReputationEvent"
+            }
+          }
+        }
+      },
+      "UserProfile": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatar_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "address"
+        ]
+      },
+      "UpdateProfileRequest": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 32
+          },
+          "avatarUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "displayName": "Amana Trader",
+          "avatarUrl": "https://cdn.example.com/avatar.png"
+        }
+      },
+      "TradeMutationRequest": {
+        "type": "object",
+        "properties": {
+          "sellerAddress": {
+            "type": "string"
+          },
+          "amountUsdc": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "buyerLossBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "sellerLossBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "commodity": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Optional off-chain commodity label used for trade search."
+          }
+        },
+        "required": [
+          "sellerAddress",
+          "amountUsdc",
+          "buyerLossBps",
+          "sellerLossBps"
+        ],
+        "example": {
+          "sellerAddress": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBC4",
+          "amountUsdc": "125.1234567",
+          "buyerLossBps": 5000,
+          "sellerLossBps": 5000
+        }
+      },
+      "TradeMutationResponse": {
+        "type": "object",
+        "properties": {
+          "tradeId": {
+            "type": "string"
+          },
+          "unsignedXdr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tradeId",
+          "unsignedXdr"
+        ]
+      },
+      "UnsignedXdrResponse": {
+        "type": "object",
+        "properties": {
+          "unsignedXdr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "unsignedXdr"
+        ]
+      },
+      "TradeSummary": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "tradeId": {
+            "type": "string"
+          },
+          "buyerAddress": {
+            "type": "string"
+          },
+          "sellerAddress": {
+            "type": "string"
+          },
+          "amountUsdc": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tradeId"
+        ]
+      },
+      "TradeListResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TradeSummary"
+            }
+          },
+          "pageInfo": {
+            "type": "object",
+            "description": "Present in cursor mode (the default, and whenever `cursor` is sent).",
+            "properties": {
+              "nextCursor": {
+                "type": "string",
+                "nullable": true,
+                "description": "Pass as `cursor` to load the next page; null on the last page."
+              },
+              "hasNextPage": {
+                "type": "boolean"
+              },
+              "limit": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "nextCursor",
+              "hasNextPage",
+              "limit"
+            ]
+          },
+          "pagination": {
+            "type": "object",
+            "deprecated": true,
+            "description": "Legacy offset envelope returned only when `page` is supplied without a cursor.",
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "page",
+              "limit",
+              "total",
+              "totalPages"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "TradeStatsResponse": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "DisputeCategory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "isActive",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "DisputeCategoryListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisputeCategory"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "DisputeResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "tradeId": {
+            "type": "string"
+          },
+          "initiator": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "UNDER_REVIEW",
+              "RESOLVED",
+              "CLOSED"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "trade": {
+            "type": "object",
+            "properties": {
+              "buyerAddress": {
+                "type": "string"
+              },
+              "sellerAddress": {
+                "type": "string"
+              },
+              "amountUsdc": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "tradeId",
+          "initiator",
+          "reason",
+          "status",
+          "createdAt",
+          "updatedAt",
+          "trade"
+        ]
+      },
+      "DisputeListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisputeResponse"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "page",
+              "limit",
+              "total",
+              "totalPages"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ]
+      },
+      "DisputeTransitionRequest": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "UNDER_REVIEW",
+              "RESOLVED",
+              "CLOSED"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "example": {
+          "status": "UNDER_REVIEW"
+        }
+      },
+      "DisputeCategoryMutationRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "example": {
+          "name": "DAMAGE",
+          "description": "Goods arrived damaged or unusable."
+        }
+      },
+      "DisputeCategoryUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "example": {
+          "isActive": false
+        }
+      },
+      "ManifestRequest": {
+        "type": "object",
+        "properties": {
+          "driverName": {
+            "type": "string"
+          },
+          "driverIdNumber": {
+            "type": "string"
+          },
+          "vehicleRegistration": {
+            "type": "string"
+          },
+          "routeDescription": {
+            "type": "string"
+          },
+          "expectedDeliveryAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "driverName",
+          "driverIdNumber",
+          "vehicleRegistration",
+          "routeDescription",
+          "expectedDeliveryAt"
+        ]
+      },
+      "ManifestSubmissionResponse": {
+        "type": "object",
+        "properties": {
+          "manifestId": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "unsignedXdr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifestId",
+          "unsignedXdr"
+        ]
+      },
+      "ManifestView": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Returned shape depends on caller role.\n- Seller views include full manifest fields.\n- Buyer views mask driver identity fields.\n- Mediator/admin views expose hashed identity values.\n",
+        "properties": {
+          "tradeId": {
+            "type": "string"
+          },
+          "roleView": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tradeId"
+        ]
+      },
+      "EvidenceListResponse": {
+        "type": "object",
+        "properties": {
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "evidence"
+        ]
+      },
+      "EvidenceUploadResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "example": {
+          "cid": "bafybeigdyrzt6examplecid",
+          "tradeId": "3f6e7d1b-1a2b-4c3d-9e8f-123456789abc"
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "properties": {
+          "eventType": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "eventType",
+          "timestamp",
+          "actor",
+          "metadata"
+        ]
+      },
+      "SignedAuditIntegrity": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "signature": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AuditHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ]
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            }
+          },
+          "csv": {
+            "type": "string"
+          },
+          "integrity": {
+            "$ref": "#/components/schemas/SignedAuditIntegrity"
+          },
+          "canonicalPayload": {
+            "type": "object",
+            "additionalProperties": true,
+            "nullable": true
+          }
+        },
+        "required": [
+          "format"
+        ]
+      },
+      "AuditVerifyResponse": {
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "payloadHash": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "valid",
+          "payloadHash",
+          "algorithm",
+          "keyId"
+        ]
+      },
+      "GoalsAnalyticsResponse": {
+        "type": "object",
+        "properties": {
+          "walletAddress": {
+            "type": "string"
+          },
+          "totalGoals": {
+            "type": "integer"
+          },
+          "activeGoals": {
+            "type": "integer"
+          },
+          "completedGoals": {
+            "type": "integer"
+          },
+          "totalTargetAmount": {
+            "type": "string"
+          },
+          "totalCurrentAmount": {
+            "type": "string"
+          },
+          "overallProgressPercentage": {
+            "type": "number"
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "goalId": {
+                  "type": "string"
+                },
+                "targetAmountUsdc": {
+                  "type": "string"
+                },
+                "currentAmountUsdc": {
+                  "type": "string"
+                },
+                "percentageComplete": {
+                  "type": "number"
+                },
+                "daysRemaining": {
+                  "type": "integer"
+                },
+                "deadline": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "vaultBalance": {
+                  "type": "string"
+                },
+                "isOnTrack": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "goalId",
+                "targetAmountUsdc",
+                "currentAmountUsdc",
+                "percentageComplete",
+                "daysRemaining",
+                "deadline",
+                "status",
+                "vaultBalance",
+                "isOnTrack"
+              ]
+            }
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "walletAddress",
+          "totalGoals",
+          "activeGoals",
+          "completedGoals",
+          "totalTargetAmount",
+          "totalCurrentAmount",
+          "overallProgressPercentage",
+          "goals",
+          "timestamp"
+        ]
+      },
+      "StellarAsset": {
+        "type": "object",
+        "required": [
+          "code",
+          "issuer",
+          "supply",
+          "authRequired",
+          "authRevocable",
+          "authClawbackEnabled",
+          "numAccounts"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Asset code, defaulting to XLM when Horizon omits it."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Asset issuer account, or an empty string when Horizon omits it."
+          },
+          "supply": {
+            "type": "string",
+            "description": "Asset amount or the authorized-balance total."
+          },
+          "authRequired": {
+            "type": "boolean"
+          },
+          "authRevocable": {
+            "type": "boolean"
+          },
+          "authClawbackEnabled": {
+            "type": "boolean"
+          },
+          "numAccounts": {
+            "type": "integer"
+          }
+        }
+      },
+      "StellarError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "responses": {
+      "UnauthorizedError": {
+        "description": "Missing, invalid, revoked, or semantically invalid bearer token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "unauthorized": {
+                "value": {
+                  "error": "Unauthorized"
+                }
+              },
+              "revoked": {
+                "value": {
+                  "error": "Unauthorized: token has been revoked"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ForbiddenError": {
+        "description": "Authenticated caller is not allowed to perform the action.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": "Forbidden"
+            }
+          }
+        }
+      },
+      "NotFoundError": {
+        "description": "Requested resource was not found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": "Trade not found"
+            }
+          }
+        }
+      },
+      "LegacyValidationError": {
+        "description": "Request payload failed route-level validation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected backend failure.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/cooperatives/pilot-register": {
+      "post": {
+        "tags": [
+          "Cooperatives"
+        ],
+        "summary": "Register a regional cooperative for the Phase 4 pilot program",
+        "description": "Creates a new pilot cooperative record with an active trial-period flag.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PilotRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Cooperative registered successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PilotCooperativeRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "429": {
+            "description": "Too many registration attempts from this client IP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/audit": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Query administrative audit log events",
+        "description": "Retrieve admin audit log entries, newest first. Uses opaque\ncursor-based pagination (`cursor` / `pageInfo.nextCursor`), which\nstays stable under concurrent inserts. The legacy `page`/`limit`\noffset params are still accepted for backward compatibility — the\nresponse then includes a `Warning` header and a `pagination` object\ninstead of `pageInfo` — but new clients should use `cursor`.",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `pageInfo.nextCursor`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "deprecated": true,
+            "description": "Legacy offset pagination. Ignored when `cursor` is present.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successfully retrieved admin audit log entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "pageInfo": {
+                      "type": "object",
+                      "properties": {
+                        "nextCursor": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "hasNextPage": {
+                          "type": "boolean"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/admin/features": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List system feature flags",
+        "description": "Get active feature flags and system runtime toggles for administrative controls.",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Feature flag status map returned."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List admin-accessible streams (#51)",
+        "description": "Paginated list of vested token streams, newest first. Supports\nfiltering by lifecycle `status`, derived `vestingState` (how much of\nthe stream has actually vested, independent of lifecycle status),\nand `adminTag` (operator-assigned label). Backs the admin stream\nlist UI that the clawback confirmation flow (#56, #57) is launched\nfrom.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/StreamStatus"
+            }
+          },
+          {
+            "name": "vestingState",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/VestingState"
+            }
+          },
+          {
+            "name": "adminTag",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated stream summaries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStreamListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get stream state by ID",
+        "description": "Retrieve cached stream state for admin queries. Returns cached result\nwhen fresh, otherwise fetches from DB and caches it.\n\nError code references: `NOT_FOUND` (unknown stream), `VALIDATION_ERROR` (invalid stream ID format).",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stream state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid stream ID format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/clawback/preview": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Preview a stream clawback before execution",
+        "description": "Validates a requested clawback amount against the stream's actual\nremaining vested (unclaimed) balance and returns the resulting\npost-clawback balance, without performing the clawback. Powers the\nadmin confirmation modal (#56) and client-side amount validation\n(#57) — the frontend calls this before letting the operator confirm.\n\nConcurrent clawback requests against the same stream are serialized;\na request against a stream with a clawback already in flight gets\n`409`. All routes in this section return `404` when the\n`ADMIN_ROUTES_ENABLED` feature flag is off.\n\nError code references: `NOT_FOUND` (unknown stream),\n`CLAWBACK_INVALID_AMOUNT` (zero/negative amount),\n`CLAWBACK_TOO_LARGE` (amount exceeds `remainingVested`),\n`DOMAIN_ERROR` (clawback already in progress for this stream).",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamClawbackPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Clawback preview computed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamClawbackPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid stream ID format, invalid amount, or amount exceeds the remaining vested balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "A clawback is already in progress for this stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/terminate": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Terminate a stream (admin only)",
+        "description": "Permanently terminates a vested token stream. Admin only.\n\nThe stream's state is validated before anything is signed or written:\nan unknown stream is a `404`, and a stream already in a terminal state\n(`TERMINATED`, `COMPLETED`) is a `409` rather than a silent no-op, so a\ndouble-submit is visible to the operator instead of producing a second\naudit record for one real action.\n\nSupplying `unsignedTxXdr` signs the on-chain terminate call with the\nconfigured admin key and returns the signed XDR for submission; the\nresulting on-chain event is ingested by the event listener. Omitting it\nperforms the backend state transition only. Every successful\ntermination writes an `AdminActionAudit` record (`STREAM_TERMINATE`).\n\nTermination is irreversible — `reversible` is always `false`.\nError code references: `NOT_FOUND`, `DOMAIN_ERROR`, `VALIDATION_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamTerminateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stream terminated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamTerminateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid stream ID format or validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "Stream is not in a state that can be terminated, or the stream is locked for maintenance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/lock": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Lock a stream for maintenance (admin only)",
+        "description": "Marks a stream as locked for operational maintenance. Idempotent —\nlocking an already-locked stream returns 200 without changing state.\n\nLocked streams reject other admin mutations (suspend, resume,\nterminate, clawback) with `409 Conflict` until unlocked.\nUser-facing operations are unaffected.\n\nEvery successful lock writes an `AdminActionAudit` record\n(`STREAM_LOCK`). Error code references: `NOT_FOUND`, `VALIDATION_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamLockRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stream locked (or already locked).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamLockResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid stream ID format or validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/unlock": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Unlock a previously locked stream (admin only)",
+        "description": "Removes the maintenance lock from a stream. Idempotent — unlocking an\nalready-unlocked stream returns 200 without changing state.\n\nEvery successful unlock writes an `AdminActionAudit` record\n(`STREAM_UNLOCK`). Error code references: `NOT_FOUND`, `VALIDATION_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamUnlockRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stream unlocked (or already unlocked).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamUnlockResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid stream ID format or validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/reconcile": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Reconcile a stream's backend state against on-chain events",
+        "description": "Compares a stream's backend database record against ingested on-chain\ncontract events (StreamClawbackEvent, ProcessedEvent) and admin audit\nactions, returning a structured reconciliation result.\n\nFields compared:\n- `pendingClawback`: DB value vs sum of on-chain StreamClawbackEvent amounts\n- `unclaimed`: computed (totalVested - claimed - onChainClawbacks) vs DB value\n- `status`: checks if an admin terminate audit record exists but the stream is still live\n- `claimed`: flags when on-chain clawbacks exist but claimed is zero\n\nThe response includes a snapshot of the current backend state and an\non-chain summary so the operator can see both sides at a glance.\nAdmin only. No request body required.\nError code references: `NOT_FOUND`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Stream identifier.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reconciliation completed — check `consistent` field for result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamReconciliationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/stellar/account/{address}/balance": {
+      "get": {
+        "tags": [
+          "Stellar"
+        ],
+        "summary": "Get the balances for a Stellar account",
+        "description": "Returns an empty balance list when the account is not funded.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 56,
+              "maxLength": 56,
+              "pattern": "^G"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Account balances, or an empty list for an unfunded account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "address",
+                    "balances"
+                  ],
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "balances": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "assetType",
+                          "assetCode",
+                          "issuer",
+                          "balance",
+                          "limit"
+                        ],
+                        "properties": {
+                          "assetType": {
+                            "type": "string",
+                            "description": "Horizon asset type, including native and liquidity-pool shares."
+                          },
+                          "assetCode": {
+                            "type": "string",
+                            "description": "Asset code, or an empty string for liquidity-pool shares."
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "nullable": true,
+                            "description": "Asset issuer, liquidity pool ID, or null for native XLM."
+                          },
+                          "balance": {
+                            "type": "string"
+                          },
+                          "limit": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The address is missing or has an invalid shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon could not provide account data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stellar/account/create": {
+      "post": {
+        "tags": [
+          "Stellar"
+        ],
+        "summary": "Create a Stellar keypair",
+        "description": "Creates a keypair and returns its secret encrypted by the backend. On testnet, `fund: true` requests a Friendbot airdrop; funding failure does not prevent account creation.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "fund": {
+                    "type": "boolean",
+                    "description": "Request testnet funding through Friendbot."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The account was created. `funded` indicates whether a testnet airdrop succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "publicKey",
+                    "encryptedSecretKey",
+                    "funded"
+                  ],
+                  "properties": {
+                    "publicKey": {
+                      "type": "string"
+                    },
+                    "encryptedSecretKey": {
+                      "type": "string",
+                      "description": "Encrypted Stellar secret key; decrypt using the backend's configured key."
+                    },
+                    "funded": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/stellar/assets": {
+      "get": {
+        "tags": [
+          "Stellar"
+        ],
+        "summary": "List Stellar assets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "issuer",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Limit results to assets issued by this Stellar account."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 200 matching assets and whether the response came from cache.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "assets",
+                    "cached"
+                  ],
+                  "properties": {
+                    "assets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StellarAsset"
+                      }
+                    },
+                    "cached": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon could not provide asset data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stellar/assets/{code}": {
+      "get": {
+        "tags": [
+          "Stellar"
+        ],
+        "summary": "Find Stellar assets by asset code",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "issuer",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Limit results to assets issued by this Stellar account."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching assets and whether the response came from cache.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "assets",
+                    "cached"
+                  ],
+                  "properties": {
+                    "assets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StellarAsset"
+                      }
+                    },
+                    "cached": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No assets were found for the requested code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon could not provide asset data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stellar/fees": {
+      "get": {
+        "tags": [
+          "Stellar"
+        ],
+        "summary": "Current network fee stats plus a congestion-buffered recommendation",
+        "description": "Proxies Horizon's fee-stats endpoint and adds a `recommended` block\n(issue #184). The recommendation takes a configurable percentile of\nrecent `fee_charged`, applies a safety multiplier that increases when\nthe network looks congested (`ledger_capacity_usage` high, or the\npercentile fee far above the base fee), and clamps the result to\n`[STELLAR_FEE_MIN_STROOPS, STELLAR_FEE_MAX_STROOPS]`.\n\nRaw Horizon fields (`feeCharged`, `maxFee`, `ledger`,\n`lastLedgerBaseFee`) are unchanged for backward compatibility.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "operations",
+            "required": false,
+            "description": "Operation count used to size `recommended.transactionFee` (1–100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fee stats and buffered recommendation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "feeCharged",
+                    "maxFee",
+                    "ledger",
+                    "lastLedgerBaseFee",
+                    "ledgerCapacityUsage",
+                    "recommended"
+                  ],
+                  "properties": {
+                    "feeCharged": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "maxFee": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "ledger": {
+                      "type": "integer"
+                    },
+                    "lastLedgerBaseFee": {
+                      "type": "integer"
+                    },
+                    "ledgerCapacityUsage": {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    "recommended": {
+                      "type": "object",
+                      "required": [
+                        "perOperationFee",
+                        "transactionFee",
+                        "operations",
+                        "percentile",
+                        "percentileFee",
+                        "multiplier",
+                        "congested",
+                        "cappedAtMax",
+                        "minStroops",
+                        "maxStroops"
+                      ],
+                      "properties": {
+                        "perOperationFee": {
+                          "type": "integer",
+                          "description": "Buffered per-operation inclusion fee, stroops."
+                        },
+                        "transactionFee": {
+                          "type": "integer",
+                          "description": "perOperationFee × operations, stroops."
+                        },
+                        "operations": {
+                          "type": "integer"
+                        },
+                        "percentile": {
+                          "type": "string",
+                          "example": "p90"
+                        },
+                        "percentileFee": {
+                          "type": "integer"
+                        },
+                        "multiplier": {
+                          "type": "number"
+                        },
+                        "congested": {
+                          "type": "boolean"
+                        },
+                        "cappedAtMax": {
+                          "type": "boolean"
+                        },
+                        "minStroops": {
+                          "type": "integer"
+                        },
+                        "maxStroops": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon is unreachable or returned an error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stellar/tx/{hash}/status": {
+      "get": {
+        "tags": [
+          "Stellar"
+        ],
+        "summary": "Get the status of a Stellar transaction",
+        "description": "Returns success or failure details for a known transaction, or pending when Horizon does not yet know the hash.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "description": "Stellar transaction hash."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transaction is confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "resultCodes",
+                    "ledger",
+                    "hash",
+                    "createdAt"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "failed"
+                      ]
+                    },
+                    "resultCodes": {
+                      "type": "object",
+                      "required": [
+                        "transaction",
+                        "operations"
+                      ],
+                      "properties": {
+                        "transaction": {
+                          "type": "string"
+                        },
+                        "operations": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "ledger": {
+                      "type": "integer"
+                    },
+                    "hash": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The transaction hash is missing or has an invalid length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The transaction is not yet known to Horizon and may still be pending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "hash",
+                    "message"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending"
+                      ]
+                    },
+                    "hash": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon could not provide transaction status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StellarError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Run a comprehensive health check",
+        "description": "Returns composite health state for database, Redis cache, and indexer dependencies.\nError code references: `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "responses": {
+          "200": {
+            "description": "Service is healthy or degraded but still responding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy or a health dependency check failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HealthResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Check process liveness",
+        "responses": {
+          "200": {
+            "description": "API process is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivenessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Check readiness to serve traffic",
+        "responses": {
+          "200": {
+            "description": "Service is ready to accept requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service is not ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ReadinessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/startup": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Check startup readiness",
+        "description": "Lightweight probe for slow-starting containers. Checks only core\ndependencies (database, redis) without requiring the indexer to\nhave processed events yet.",
+        "responses": {
+          "200": {
+            "description": "Service has started successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service has not finished starting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ReadinessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/challenge": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Issue a wallet-signing challenge",
+        "description": "Rate limited to 10 attempts per 15-minute window per IP.\nError code references: `VALIDATION_ERROR`, `AUTH_ERROR`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Challenge generated successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthChallengeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "429": {
+            "description": "Rate limit exceeded for challenge creation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                },
+                "example": "Too many challenges/verify attempts, try again later."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/verify": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify the signed challenge and issue a JWT",
+        "description": "Rate limited to 10 attempts per 15-minute window per IP.\nError code references: `VALIDATION_ERROR`, `AUTH_ERROR`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signature verified and JWT issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthVerifyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "429": {
+            "description": "Rate limit exceeded for verification.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                },
+                "example": "Too many challenges/verify attempts, try again later."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke the caller's JWT",
+        "description": "Adds the current token `jti` to the revocation denylist until expiry.\nError code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Logout completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/wallet/balance": {
+      "get": {
+        "tags": [
+          "Wallet"
+        ],
+        "summary": "Fetch the authenticated wallet's token balance",
+        "description": "Error code references: `AUTH_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Balance retrieved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletBalanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "JWT was present but no wallet address claim was available.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "Wallet address not found in token"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/wallet/path-payment-quote": {
+      "get": {
+        "tags": [
+          "Wallet"
+        ],
+        "summary": "Fetch Stellar path payment quotes",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathPaymentSourceAmount"
+          },
+          {
+            "$ref": "#/components/parameters/PathPaymentSourceAsset"
+          },
+          {
+            "$ref": "#/components/parameters/PathPaymentSourceAssetIssuer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Quote routes returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PathPaymentQuoteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "Missing sourceAmount or sourceAsset"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/users/me": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Fetch the authenticated user's profile",
+        "description": "Error code references: `AUTH_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Profile loaded or created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Update the authenticated user's profile",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profile updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/users/{address}": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Fetch a public profile by Stellar address",
+        "description": "Error code references: `NOT_FOUND`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserAddressPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public profile returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No public profile exists for the provided address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "User not found"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/users/me/reputation": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Fetch the authenticated user's reputation",
+        "description": "Error code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reputation summary returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReputationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/users/{address}/reputation": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Fetch a public reputation summary by Stellar address",
+        "description": "Public endpoint, no authentication. Error code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserAddressPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reputation summary returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReputationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/dispute-categories": {
+      "get": {
+        "tags": [
+          "Dispute Categories"
+        ],
+        "summary": "List dispute categories",
+        "description": "Returns active categories by default. Admin wallets can include inactive categories.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IncludeInactiveCategoriesQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispute categories returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeCategoryListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Dispute Categories"
+        ],
+        "summary": "Create a dispute category",
+        "description": "Admin wallet access is required.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisputeCategoryMutationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Dispute category created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeCategory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "409": {
+            "description": "Category name already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/dispute-categories/{id}": {
+      "get": {
+        "tags": [
+          "Dispute Categories"
+        ],
+        "summary": "Fetch a dispute category",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DisputeCategoryIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispute category returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeCategory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Dispute Categories"
+        ],
+        "summary": "Update a dispute category",
+        "description": "Admin wallet access is required.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DisputeCategoryIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisputeCategoryUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dispute category updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeCategory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "Category name already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Dispute Categories"
+        ],
+        "summary": "Deactivate a dispute category",
+        "description": "Admin wallet access is required. The category is marked inactive.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DisputeCategoryIdPath"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dispute category deactivated."
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/disputes": {
+      "get": {
+        "tags": [
+          "Disputes"
+        ],
+        "summary": "List disputes for mediators",
+        "description": "Returns paginated list of disputes accessible to the authenticated mediator.\nError code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "OPEN",
+                "UNDER_REVIEW",
+                "RESOLVED",
+                "CLOSED"
+              ]
+            },
+            "description": "Filter by dispute status"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "description": "Page number for pagination"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            },
+            "description": "Number of items per page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispute list returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Caller is not a mediator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/disputes/{id}/transition": {
+      "post": {
+        "tags": [
+          "Disputes"
+        ],
+        "summary": "Transition dispute status",
+        "description": "Mediator-only endpoint to transition a dispute to a new status.\nValid transitions: OPEN → UNDER_REVIEW → RESOLVED/CLOSED\nError code references: `AUTH_ERROR`, `DISPUTE_NOT_FOUND`, `DISPUTE_STATUS_TRANSITION_INVALID`, `DISPUTE_STATUS_CONFLICT`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DisputeIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisputeTransitionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dispute status transitioned successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Caller is not a mediator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dispute not found for the trade.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dispute was modified by another user (optimistic concurrency conflict).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades": {
+      "post": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Create a new trade and build the create-trade XDR",
+        "description": "The buyer address is derived from the bearer token, not the request body.\nProvide optional `Idempotency-Key` for safe retries.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TradeMutationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Trade created and unsigned contract XDR returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "List the authenticated user's trades",
+        "description": "Cursor-paginated by default: send `cursor` (from the previous page's `pageInfo.nextCursor`) and read `pageInfo` for the next one. The caller's watchlisted trades are still returned first. The legacy `page` parameter is deprecated and switches the response to the old `pagination` envelope.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListTradesStatusQuery"
+          },
+          {
+            "$ref": "#/components/parameters/ListTradesCursorQuery"
+          },
+          {
+            "$ref": "#/components/parameters/ListTradesPageQuery"
+          },
+          {
+            "$ref": "#/components/parameters/ListTradesLimitQuery"
+          },
+          {
+            "$ref": "#/components/parameters/ListTradesSortQuery"
+          },
+          {
+            "$ref": "#/components/parameters/ListTradesSearchQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated trade list returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/trades/export": {
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Export the authenticated user's trades as JSON, CSV, or a single-trade PDF receipt",
+        "description": "Returns trades where the authenticated caller is either buyer or seller. Supports `format=json` (default, paginated), `format=csv` (UTF-8 CSV with BOM), or `format=pdf` (single-trade PDF receipt, requires `tradeId`).\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Export format. Defaults to json.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "json",
+                "pdf"
+              ],
+              "default": "json"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Optional trade status filter.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING_SIGNATURE",
+                "CREATED",
+                "FUNDED",
+                "DELIVERED",
+                "COMPLETED",
+                "DISPUTED",
+                "CANCELLED",
+                "EXPIRED"
+              ]
+            }
+          },
+          {
+            "name": "dateFrom",
+            "in": "query",
+            "required": false,
+            "description": "Filter trades created at or after this ISO 8601 timestamp.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "dateTo",
+            "in": "query",
+            "required": false,
+            "description": "Filter trades created at or before this ISO 8601 timestamp.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page number when format=json.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size when format=json (max 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "tradeId",
+            "in": "query",
+            "required": false,
+            "description": "Trade identifier. Required when format=pdf.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exported trades returned as JSON (default), CSV (`text/csv`), or PDF (`application/pdf`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "pagination"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tradeId": {
+                            "type": "string"
+                          },
+                          "buyerAddress": {
+                            "type": "string"
+                          },
+                          "sellerAddress": {
+                            "type": "string"
+                          },
+                          "amountUsdc": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "fundedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "deliveredAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "completedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "pagination": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "limit",
+                        "total",
+                        "totalPages"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "totalPages": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "429": {
+            "description": "Rate limit exceeded."
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/stats": {
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Fetch aggregate trade stats for the authenticated user",
+        "description": "Error code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trade stats returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeStatsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/trades/{id}": {
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Fetch a trade by identifier",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trade returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/receipt": {
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Download a trade receipt (PDF or JSON)",
+        "description": "Returns a receipt for a trade the caller is party to. The default PDF includes the trade id, parties, amount, status, and a QR code linking to the on-chain record (or a stellar.expert lookup when there is no settlement transaction yet). Pass `?format=json` for the same snapshot as a machine-readable document. Used by the web download button, the mobile share sheet, and integrations.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Receipt encoding. Defaults to pdf.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pdf",
+                "json"
+              ],
+              "default": "pdf"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trade receipt returned as a PDF (default) or JSON document.",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "tradeId",
+                    "buyerAddress",
+                    "sellerAddress",
+                    "amountUsdc",
+                    "status",
+                    "createdAt",
+                    "completedAt",
+                    "txHash",
+                    "onChainRecordUrl",
+                    "network"
+                  ],
+                  "properties": {
+                    "tradeId": {
+                      "type": "string"
+                    },
+                    "buyerAddress": {
+                      "type": "string"
+                    },
+                    "sellerAddress": {
+                      "type": "string"
+                    },
+                    "amountUsdc": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "completedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "txHash": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "onChainRecordUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "mainnet",
+                        "testnet"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/deposit": {
+      "post": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Build a deposit transaction for a trade",
+        "description": "Only the buyer can build the deposit transaction, and the trade must still be in `CREATED`.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsigned deposit transaction returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/confirm": {
+      "post": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Build a confirm-delivery transaction",
+        "description": "Only the buyer can confirm delivery, and the trade must be `FUNDED`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsigned confirm-delivery transaction returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Caller is not the buyer or is otherwise denied access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "buyerOnly": {
+                    "value": {
+                      "error": "Only the buyer may confirm delivery"
+                    }
+                  },
+                  "generic": {
+                    "value": {
+                      "error": "Forbidden"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/release": {
+      "post": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Build a release-funds transaction",
+        "description": "Allowed for the buyer or an admin wallet only, and the trade must be `DELIVERED`.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsigned release transaction returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Caller is not allowed to release funds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "buyerOrAdmin": {
+                    "value": {
+                      "error": "Only the buyer or an admin may release funds"
+                    }
+                  },
+                  "generic": {
+                    "value": {
+                      "error": "Forbidden"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/dispute": {
+      "post": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Initiate a dispute for a trade",
+        "description": "Supports optional `Idempotency-Key`.\nRoute validation requires a reason of at least 10 characters and either `category`\nor `categoryId`. The category must match an active dispute category.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "Active dispute category name."
+                  },
+                  "categoryId": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Active dispute category id."
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              },
+              "example": {
+                "reason": "Goods arrived damaged at delivery point.",
+                "category": "DAMAGE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unsigned dispute transaction returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/manifest": {
+      "get": {
+        "tags": [
+          "Manifest"
+        ],
+        "summary": "Fetch the manifest view for a trade",
+        "description": "Returned fields depend on caller role:\n- seller receives the full manifest\n- buyer receives masked driver identity\n- mediator/admin receives hashed identity values\nError code references: `AUTH_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Manifest returned for the caller's role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Manifest"
+        ],
+        "summary": "Submit a manifest and build the submit-manifest XDR",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManifestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Manifest accepted and unsigned contract XDR returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestSubmissionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "A manifest already exists for the trade.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/evidence": {
+      "get": {
+        "tags": [
+          "Evidence"
+        ],
+        "summary": "List evidence records for a trade",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Evidence records returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/evidence/{cid}/stream": {
+      "get": {
+        "tags": [
+          "Evidence"
+        ],
+        "summary": "Stream evidence from IPFS through the backend proxy",
+        "description": "Supports byte-range requests using the inbound `Range` header.\nSuccessful range requests return `206 Partial Content` and set `accept-ranges: bytes`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EvidenceCidPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full evidence stream returned.",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial content stream returned for a range request.",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Caller is not a party to the trade, a mediator or an admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No evidence record exists for this CID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The evidence is past its retention period.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream IPFS gateway could not stream the content.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "Failed to stream from IPFS gateway"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/evidence/video": {
+      "post": {
+        "tags": [
+          "Evidence"
+        ],
+        "summary": "Upload video evidence to IPFS",
+        "description": "Accepts multipart form-data with a `file` field and a `tradeId` field.\nSupported MIME types: `video/mp4`, `video/webm`.\nMaximum file size: 50 MB.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tradeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "tradeId",
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Evidence uploaded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AppErrorResponse"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "413": {
+            "description": "Uploaded file exceeded the 50 MB limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "File exceeds the 50MB size limit"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported media type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "Unsupported media type — only MP4 and WebM are accepted"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trades/{id}/history": {
+      "get": {
+        "tags": [
+          "Audit Trail"
+        ],
+        "summary": "Fetch a trade's audit history",
+        "description": "Default response is JSON. Use `format=csv` for a CSV export and `signed=true`\nto include a canonical payload and integrity signature metadata.\nError code references: `AUTH_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/HistoryFormatQuery"
+          },
+          {
+            "$ref": "#/components/parameters/HistorySignedQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Audit history returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditHistoryResponse"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/trades/{id}/history/verify": {
+      "get": {
+        "tags": [
+          "Audit Trail"
+        ],
+        "summary": "Verify a signed audit history payload",
+        "description": "Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TradeIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/AuditSignatureQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signature verification result returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerifyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": "Missing signature query parameter"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/auth/claims": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Inspect the caller's parsed admin JWT claims",
+        "description": "Diagnostic endpoint returning the sanitized JWT claims the backend\nparsed from the caller's bearer token (wallet address, token id,\nissuer/audience, issued/expiry timestamps), so an admin can verify\nexactly what the server sees without decoding the token by hand.\nRaw fields not meaningful to display (`sub`, `nbf`) are omitted.\nError code references: `AUTH_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sanitized admin JWT claims.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "walletAddress": {
+                      "type": "string"
+                    },
+                    "tokenId": {
+                      "type": "string"
+                    },
+                    "issuedAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "audience": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/api/admin/sessions/revoke": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Revoke an active admin session or token JTI",
+        "description": "Control plane endpoint to revoke active admin session JTIs.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jti": {
+                    "type": "string",
+                    "description": "Optional session JTI to invalidate (defaults to caller's JTI)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Admin session revoked successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "jti": {
+                      "type": "string"
+                    },
+                    "revokedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/treasury/balance": {
+      "get": {
+        "tags": [
+          "Treasury"
+        ],
+        "summary": "Fetch the treasury balance",
+        "description": "Returns the current balance of the escrow contract treasury.\nRequires admin authorization via ADMIN_STELLAR_PUBKEYS env.\nError code references: `AUTH_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Treasury balance retrieved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "balance": {
+                      "type": "string"
+                    },
+                    "asset": {
+                      "type": "string"
+                    },
+                    "contractId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/treasury/withdraw": {
+      "post": {
+        "tags": [
+          "Treasury"
+        ],
+        "summary": "Withdraw funds from the treasury",
+        "description": "Withdraws tokens from the escrow contract treasury.\nOnly admin wallets can perform this operation.\nError code references: `AUTH_ERROR`, `DOMAIN_ERROR`, `INFRA_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "destination": {
+                    "type": "string",
+                    "description": "Stellar public key to receive the funds."
+                  },
+                  "amount": {
+                    "type": "string",
+                    "description": "Amount to withdraw in USDC."
+                  }
+                },
+                "required": [
+                  "destination",
+                  "amount"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Withdrawal transaction built.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "unsignedXdr": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/treasury/config": {
+      "get": {
+        "tags": [
+          "Treasury"
+        ],
+        "summary": "Fetch treasury configuration",
+        "description": "Returns the current treasury configuration including contract ID and network.\nError code references: `AUTH_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Treasury configuration retrieved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contractId": {
+                      "type": "string"
+                    },
+                    "network": {
+                      "type": "string"
+                    },
+                    "asset": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/contract/mediators": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Register a mediator on the escrow contract",
+        "description": "Builds an unsigned Soroban transaction that adds `mediatorAddress` to the\non-chain mediator registry (`add_mediator`), previously only doable via the\n`soroban contract invoke` CLI. Admin-only; the caller's wallet is the\ntransaction source/signer. As with other admin transaction endpoints, the\nbackend never holds a signing key — the caller signs and submits the\nreturned XDR themselves.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mediatorAddress": {
+                    "type": "string",
+                    "description": "Stellar public key to register as a mediator."
+                  }
+                },
+                "required": [
+                  "mediatorAddress"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Add-mediator transaction built.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/contract/mediators/{address}": {
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Revoke a mediator on the escrow contract",
+        "description": "Builds an unsigned Soroban transaction that removes `address` from the\non-chain mediator registry (`remove_mediator`). Admin-only; the caller's\nwallet is the transaction source/signer.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key to remove from the mediator registry.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Remove-mediator transaction built.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/contract/fee": {
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Update the escrow contract platform fee rate",
+        "description": "Builds an unsigned Soroban transaction that updates the platform fee\n(`update_fee_bps`). The contract itself enforces the fee stays within its\nconfigured [MIN_FEE_BPS, MAX_FEE_BPS] bounds; this endpoint additionally\nrejects out-of-range values before building a transaction. Admin-only;\nthe caller's wallet is the transaction source/signer.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "feeBps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500,
+                    "description": "New platform fee rate in basis points."
+                  }
+                },
+                "required": [
+                  "feeBps"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fee-update transaction built.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsignedXdrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/suspend": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Suspend a vesting stream",
+        "description": "Suspend a stream without immediate clawback. Gated by `ADMIN_ROUTES_ENABLED`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stream suspended."
+          },
+          "400": {
+            "description": "Invalid stream ID format or validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/streams/{id}/resume": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Resume a suspended vesting stream",
+        "description": "Resume a previously suspended stream. Gated by `ADMIN_ROUTES_ENABLED`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StreamIdPath"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stream resumed."
+          },
+          "400": {
+            "description": "Invalid stream ID format or validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/goals": {
+      "get": {
+        "tags": [
+          "Goals"
+        ],
+        "summary": "Fetch authenticated goal analytics",
+        "description": "Error code references: `AUTH_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Goal analytics returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalsAnalyticsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "List the authenticated user's in-app notifications",
+        "description": "Returns notifications newest first. `unreadCount` counts all unread notifications for the caller, not only the returned page.\n`unreadOnly` uses JavaScript Boolean coercion, so any non-empty value (including `false`) is treated as `true`.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "unreadOnly",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Return only unread notifications."
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notification page returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/notifications/{id}/read": {
+      "patch": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark one in-app notification as read",
+        "description": "Only the notification's owner may mark it as read. Marking an already-read notification is a no-op that returns 200 with a different message.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NotificationIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notification marked as read, or already read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/notifications/read-all": {
+      "post": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark all of the authenticated user's unread notifications as read",
+        "description": "Returns the number of notifications updated. Does not accept a request body.\nError code references: `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unread notifications marked as read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationReadAllResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/notifications/preferences": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Get the authenticated user's notification preferences",
+        "description": "Returns an empty `preferences` object when none are stored or the stored value fails validation. `phoneNumber` is `null` until set via `PUT /notifications/sms-settings`.\nError code references: `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preferences returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferencesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Update notification preferences per event",
+        "description": "Merges the body into the stored preferences at the event-key level: each key in the body replaces that event's channel list, and keys not in the body are kept. Send an empty array to disable all channels for an event.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Merged preferences returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferencesUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/notifications/sms-settings": {
+      "put": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Set the phone number used for SMS notifications",
+        "description": "The phone number is never inferred from the wallet or profile; the user must set it explicitly. Channel opt-in still lives in `preferences`.\nThe `preferences` field in the response reflects the stored value before this update.\nError code references: `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsSettingsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SMS phone number saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferencesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  }
+}

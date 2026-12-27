@@ -51,12 +51,22 @@ function createMockAuthService(): typeof AuthService {
 // Apply mocks
 const mockPrisma = createMockPrisma();
 jest.mock("../lib/db", () => ({
-  prisma: mockPrisma,
+  prisma: {
+    webhookSubscription: {
+      create: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      delete: jest.fn(),
+    },
+    user: { findUnique: jest.fn() },
+  },
 }));
 
-const mockAuthService = createMockAuthService();
 jest.mock("../services/auth.service", () => ({
-  AuthService: mockAuthService,
+  AuthService: {
+    validateToken: jest.fn(),
+    isTokenRevoked: jest.fn(),
+  },
 }));
 
 describe("Webhooks Routes", () => {
@@ -70,6 +80,11 @@ describe("Webhooks Routes", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.WEBHOOK_EGRESS_ALLOWLIST = "example.com";
+  });
+
+  afterAll(() => {
+    delete process.env.WEBHOOK_EGRESS_ALLOWLIST;
   });
 
   describe("POST /webhooks", () => {
@@ -206,6 +221,75 @@ describe("Webhooks Routes", () => {
         });
 
       expect(response.status).toBe(401);
+    });
+
+    it("rejects a destination outside the approved egress allowlist", async () => {
+      (AuthService.validateToken as jest.Mock).mockResolvedValue({
+        sub: mockWallet.toLowerCase(),
+        walletAddress: mockWallet.toLowerCase(),
+        jti: "test-jti",
+      });
+      (AuthService.isTokenRevoked as jest.Mock).mockResolvedValue(false);
+
+      const response = await request(app)
+        .post("/webhooks")
+        .set("Authorization", "Bearer valid.jwt.token")
+        .send({
+          url: "https://evil.example.net/webhook",
+          events: ["trade.created"],
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe("WEBHOOK_DESTINATION_NOT_ALLOWED");
+      expect(response.body.reason).toBe("not_allowlisted");
+      expect(prisma.webhookSubscription.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects private and loopback destinations", async () => {
+      (AuthService.validateToken as jest.Mock).mockResolvedValue({
+        sub: mockWallet.toLowerCase(),
+        walletAddress: mockWallet.toLowerCase(),
+        jti: "test-jti",
+      });
+      (AuthService.isTokenRevoked as jest.Mock).mockResolvedValue(false);
+
+      for (const url of [
+        "https://localhost/webhook",
+        "https://127.0.0.1/webhook",
+        "https://169.254.169.254/latest/meta-data",
+      ]) {
+        const response = await request(app)
+          .post("/webhooks")
+          .set("Authorization", "Bearer valid.jwt.token")
+          .send({ url, events: ["trade.created"] });
+        expect(response.status).toBe(400);
+        expect(response.body.code).toBe("WEBHOOK_DESTINATION_NOT_ALLOWED");
+      }
+      expect(prisma.webhookSubscription.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects registration when no egress allowlist is configured", async () => {
+      (AuthService.validateToken as jest.Mock).mockResolvedValue({
+        sub: mockWallet.toLowerCase(),
+        walletAddress: mockWallet.toLowerCase(),
+        jti: "test-jti",
+      });
+      (AuthService.isTokenRevoked as jest.Mock).mockResolvedValue(false);
+      const previous = process.env.WEBHOOK_EGRESS_ALLOWLIST;
+      delete process.env.WEBHOOK_EGRESS_ALLOWLIST;
+      try {
+        const response = await request(app)
+          .post("/webhooks")
+          .set("Authorization", "Bearer valid.jwt.token")
+          .send({
+            url: "https://example.com/webhook",
+            events: ["trade.created"],
+          });
+        expect(response.status).toBe(400);
+        expect(response.body.reason).toBe("not_allowlisted");
+      } finally {
+        process.env.WEBHOOK_EGRESS_ALLOWLIST = previous;
+      }
     });
   });
 

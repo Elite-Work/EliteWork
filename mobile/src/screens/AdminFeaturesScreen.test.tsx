@@ -1,4 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 
 import AdminFeaturesScreen from './AdminFeaturesScreen';
 import { useAuthStore } from '../stores/authStore';
@@ -280,7 +281,6 @@ describe('AdminFeaturesScreen', () => {
       }),
     );
 
-    const { Linking } = require('react-native');
     const navigation = { goBack: jest.fn(), navigate: jest.fn() };
     const { findByTestId } = render(
       <AdminFeaturesScreen

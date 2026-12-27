@@ -2,8 +2,17 @@ import { act } from '@testing-library/react-native';
 
 import { useTradeStore } from './tradeStore';
 import { tradeApi } from '../api/trade';
+import { offlineService } from '../services/offline.service';
 import { AdminApiError } from '../api/errors';
 import { NETWORK_ERROR_CODE } from '../api/errorInterceptor';
+import type { Trade } from '../types/trade';
+
+jest.mock('../services/offline.service', () => ({
+  offlineService: {
+    cacheTradeDetail: jest.fn(),
+    getCachedTradeDetail: jest.fn(),
+  },
+}));
 
 jest.mock('../api/trade', () => ({
   tradeApi: {
@@ -32,6 +41,25 @@ const mockRelease = tradeApi.releaseFunds as jest.MockedFunction<
 const mockDeposit = tradeApi.deposit as jest.MockedFunction<
   typeof tradeApi.deposit
 >;
+const mockCacheTradeDetail = offlineService.cacheTradeDetail as jest.MockedFunction<
+  typeof offlineService.cacheTradeDetail
+>;
+const mockGetCachedTradeDetail =
+  offlineService.getCachedTradeDetail as jest.MockedFunction<
+    typeof offlineService.getCachedTradeDetail
+  >;
+
+function makeTrade(overrides: Partial<Trade> = {}): Trade {
+  return {
+    id: 1,
+    tradeId: 'trade-1',
+    buyerAddress: 'gbuyer',
+    sellerAddress: 'gseller',
+    amountUsdc: '100',
+    status: 'FUNDED',
+    ...overrides,
+  };
+}
 
 function resetStore(): void {
   act(() => {
@@ -40,6 +68,7 @@ function resetStore(): void {
       trades: [],
       total: 0,
       currentTrade: null,
+      currentTradeIsCached: false,
       errorView: null,
       lastActionErrorView: null,
     });
@@ -50,6 +79,8 @@ describe('useTradeStore — error slot routing', () => {
   beforeEach(() => {
     resetStore();
     jest.clearAllMocks();
+    mockCacheTradeDetail.mockResolvedValue(undefined);
+    mockGetCachedTradeDetail.mockResolvedValue(null);
   });
 
   it('writes fetchTrades failures to errorView (load slot)', async () => {
@@ -229,5 +260,113 @@ describe('useTradeStore — error slot routing', () => {
     expect(state.errorView).toBeNull();
     expect(state.lastActionErrorView).toBeNull();
     expect(state.isLoading).toBe(false);
+  });
+});
+
+describe('useTradeStore — cached trade detail fallback', () => {
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockCacheTradeDetail.mockResolvedValue(undefined);
+    mockGetCachedTradeDetail.mockResolvedValue(null);
+  });
+
+  it('caches a fresh trade detail and clears the cached flag', async () => {
+    const liveTrade = makeTrade();
+    mockGet.mockResolvedValueOnce(liveTrade);
+    act(() => {
+      useTradeStore.setState({ currentTrade: makeTrade(), currentTradeIsCached: true });
+    });
+
+    await act(async () => {
+      await useTradeStore.getState().fetchTrade('trade-1');
+    });
+
+    const state = useTradeStore.getState();
+    expect(state.currentTrade).toEqual(liveTrade);
+    expect(state.currentTradeIsCached).toBe(false);
+    expect(mockCacheTradeDetail).toHaveBeenCalledWith(liveTrade);
+  });
+
+  it('falls back to cached details when the first fetch fails', async () => {
+    const cachedTrade = makeTrade({ status: 'IN_TRANSIT', amountUsdc: '250' });
+    mockGet.mockRejectedValueOnce(
+      new AdminApiError({ code: NETWORK_ERROR_CODE, message: 'offline' }),
+    );
+    mockGetCachedTradeDetail.mockResolvedValueOnce(cachedTrade);
+
+    await act(async () => {
+      await useTradeStore.getState().fetchTrade('trade-1');
+    });
+
+    const state = useTradeStore.getState();
+    expect(state.currentTrade).toEqual(cachedTrade);
+    expect(state.currentTradeIsCached).toBe(true);
+    expect(state.errorView).toBeNull();
+    expect(state.isLoading).toBe(false);
+  });
+
+  it('keeps the load error when no cached detail exists', async () => {
+    mockGet.mockRejectedValueOnce(
+      new AdminApiError({ code: NETWORK_ERROR_CODE, message: 'offline' }),
+    );
+    mockGetCachedTradeDetail.mockResolvedValueOnce(null);
+
+    await act(async () => {
+      await useTradeStore.getState().fetchTrade('trade-1');
+    });
+
+    const state = useTradeStore.getState();
+    expect(state.currentTrade).toBeNull();
+    expect(state.currentTradeIsCached).toBe(false);
+    expect(state.errorView?.code).toBe(NETWORK_ERROR_CODE);
+  });
+
+  it('keeps the load error when reading the cache throws', async () => {
+    mockGet.mockRejectedValueOnce(
+      new AdminApiError({ code: NETWORK_ERROR_CODE, message: 'offline' }),
+    );
+    mockGetCachedTradeDetail.mockRejectedValueOnce(new Error('sqlite unavailable'));
+
+    await act(async () => {
+      await useTradeStore.getState().fetchTrade('trade-1');
+    });
+
+    const state = useTradeStore.getState();
+    expect(state.currentTrade).toBeNull();
+    expect(state.currentTradeIsCached).toBe(false);
+    expect(state.errorView?.code).toBe(NETWORK_ERROR_CODE);
+  });
+
+  it('does not fail a successful fetch when cache writing fails', async () => {
+    const liveTrade = makeTrade();
+    mockGet.mockResolvedValueOnce(liveTrade);
+    mockCacheTradeDetail.mockRejectedValueOnce(new Error('disk full'));
+
+    await act(async () => {
+      await useTradeStore.getState().fetchTrade('trade-1');
+    });
+
+    expect(useTradeStore.getState().currentTrade).toEqual(liveTrade);
+    expect(useTradeStore.getState().currentTradeIsCached).toBe(false);
+    expect(useTradeStore.getState().errorView).toBeNull();
+  });
+
+  it('does not replace the live trade with cache after a silent refresh fails', async () => {
+    const liveTrade = makeTrade({ status: 'IN_TRANSIT' });
+    act(() => {
+      useTradeStore.setState({ currentTrade: liveTrade, currentTradeIsCached: false });
+    });
+    mockGet.mockRejectedValueOnce(
+      new AdminApiError({ code: NETWORK_ERROR_CODE, message: 'offline' }),
+    );
+
+    await act(async () => {
+      await useTradeStore.getState().fetchTrade('trade-1', { silent: true });
+    });
+
+    expect(mockGetCachedTradeDetail).not.toHaveBeenCalled();
+    expect(useTradeStore.getState().currentTrade).toEqual(liveTrade);
+    expect(useTradeStore.getState().currentTradeIsCached).toBe(false);
   });
 });

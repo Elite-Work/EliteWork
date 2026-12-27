@@ -250,6 +250,7 @@ pub fn initialize(env: Env, admin: Address, ...) {
 
 ## Related Documentation
 
+- [Testnet Setup](./testnet-setup.md) - The same contract on Stellar testnet, with deterministic fixture wallets
 - [Event Flow](./event-flow.md) - On-chain event processing
 - [Migration Rollback Playbook](./migration-rollback-playbook.md) - Database migration safety
 - [Contract README](../contracts/amana_escrow/README.md) - Contract-specific guidance

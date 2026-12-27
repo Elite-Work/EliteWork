@@ -64,7 +64,8 @@ if psql "$DB_URL" -c "SELECT 1" -q >/dev/null 2>&1; then
   echo "  ✓ Connected to staging postgres"
   ((PASS++)) || true
 else
-  echo "  ✗ Cannot connect to staging postgres at: $DB_URL"
+  REDACTED_DB_URL=$(printf '%s' "$DB_URL" | sed -E 's#(://[^:/@]+):[^@]+@#\1:***@#' )
+  echo "  ✗ Cannot connect to staging postgres at: $REDACTED_DB_URL"
   ((FAIL++)) || true
 fi
 
@@ -146,6 +147,36 @@ if [[ -x "$SMOKE_SCRIPT" ]]; then
   fi
 else
   echo "  ⚠️ Admin smoke test script not executable at $SMOKE_SCRIPT"
+fi
+
+# ── Contract <-> Backend Configuration Parity Canary (#846) ──────────────────
+echo ""
+echo "[8] Contract & backend configuration parity canary"
+if [[ -n "${PARITY_MANIFEST_PATH:-}" ]]; then
+  if node "$(dirname "$0")/check-contract-config-parity.mjs" --manifest "$PARITY_MANIFEST_PATH"; then
+    echo "  ✓ Contract-backend configuration parity verified"
+    ((PASS++)) || true
+  else
+    echo "  ✗ Contract-backend configuration parity drift detected"
+    ((FAIL++)) || true
+  fi
+else
+  echo "  • Skipped (set PARITY_MANIFEST_PATH to enable live parity canary)"
+fi
+
+# ── Staging Token Liquidity Validation (#847) ────────────────────────────────
+echo ""
+echo "[9] Staging token liquidity validation"
+if [[ -n "${STAGING_LIQUIDITY_SNAPSHOT:-}" || -n "${STAGING_LIQUIDITY_POOL_ACCOUNTS:-}" ]]; then
+  if node "$(dirname "$0")/validate-staging-liquidity.mjs"; then
+    echo "  ✓ Staging token liquidity meets pilot deposit thresholds"
+    ((PASS++)) || true
+  else
+    echo "  ✗ Staging token liquidity below pilot deposit thresholds"
+    ((FAIL++)) || true
+  fi
+else
+  echo "  • Skipped (set STAGING_LIQUIDITY_SNAPSHOT or STAGING_LIQUIDITY_POOL_ACCOUNTS to enable)"
 fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────

@@ -215,6 +215,7 @@ const TS_TYPES = {
   "soroban_sdk::String": "string",
   // Unit-variant `#[contracttype]` enums encode as a one-symbol vec.
   QuorumOutcome: '["Quorum"] | ["Fallback"]',
+  TradeStatus: '"Created" | "Funded" | "Delivered" | "Completed" | "Disputed" | "Cancelled"',
 };
 
 /**

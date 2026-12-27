@@ -1,11 +1,16 @@
 import { z } from "zod";
+import { isValidIpfsCid } from "../lib/ipfsCid";
 
 export const uploadEvidenceSchema = z.object({
   tradeId: z.string().uuid("Invalid trade ID format"),
 });
 
 export const streamEvidenceParamSchema = z.object({
-  cid: z.string().min(1, "CID is required"),
+  cid: z
+    .string()
+    .min(1, "CID is required")
+    .max(128, "CID is too long")
+    .refine(isValidIpfsCid, "Invalid IPFS CID"),
 });
 
 export const disputeEvidenceQuerySchema = z.object({

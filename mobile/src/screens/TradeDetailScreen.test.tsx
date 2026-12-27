@@ -7,14 +7,24 @@
  * the dispute modal, evidence upload and navigation).
  */
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { ActivityIndicator, Alert, Linking, Share } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Share, StyleSheet } from 'react-native';
 import type { AlertButton } from 'react-native';
 
 import TradeDetailScreen from './TradeDetailScreen';
 import { useTradeStore } from '../stores/tradeStore';
 import { useAuthStore } from '../stores/authStore';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { useLargeTextLayout } from '../hooks/useLargeTextLayout';
 import type { AdminErrorView } from '../api/errors';
 import type { Trade, TradeStatus } from '../types/trade';
+
+jest.mock('../hooks/useNetworkStatus', () => ({
+  useNetworkStatus: jest.fn(),
+}));
+
+jest.mock('../hooks/useLargeTextLayout', () => ({
+  useLargeTextLayout: jest.fn(),
+}));
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -70,10 +80,13 @@ describe('TradeDetailScreen', () => {
   let alertSpy: jest.SpyInstance;
   let openURL: jest.SpyInstance;
   let shareSpy: jest.SpyInstance;
+  const mockNetwork = useNetworkStatus as jest.Mock;
+  const mockLargeText = useLargeTextLayout as jest.Mock;
 
   function mockStore(overrides: Record<string, unknown> = {}) {
     (useTradeStore as unknown as jest.Mock).mockReturnValue({
       currentTrade: makeTrade(),
+      currentTradeIsCached: false,
       isLoading: false,
       errorView: null,
       lastActionErrorView: null,
@@ -104,6 +117,8 @@ describe('TradeDetailScreen', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNetwork.mockReturnValue({ isOffline: false });
+    mockLargeText.mockReturnValue({ fontScale: 1, isLargeText: false });
     fetchTrade.mockResolvedValue(undefined);
     confirmDelivery.mockResolvedValue(undefined);
     initiateDispute.mockResolvedValue(undefined);
@@ -522,6 +537,87 @@ describe('TradeDetailScreen', () => {
 
       fireEvent.press(getByText('⚠️ Initiate Dispute'));
       expect(getByPlaceholderText(/Goods arrived damaged/).props.value).toBe('');
+    });
+  });
+
+  describe('cached trade details', () => {
+    it('shows an offline saved-data banner without a refresh action while offline', () => {
+      mockNetwork.mockReturnValue({ isOffline: true });
+      mockStore({ currentTradeIsCached: true });
+      const { getByText, queryByTestId, getByTestId } = renderScreen();
+
+      expect(getByText('Offline — showing saved trade details')).toBeTruthy();
+      expect(queryByTestId('cached-trade-refresh')).toBeNull();
+      expect(getByTestId('cached-trade-banner')).toBeTruthy();
+    });
+
+    it('asks for refresh after reconnection and refreshes via fetchTrade', () => {
+      mockNetwork.mockReturnValue({ isOffline: true });
+      mockStore({ currentTradeIsCached: true });
+      const { getByText, getByTestId, rerender } = renderScreen();
+
+      expect(getByText('Offline — showing saved trade details')).toBeTruthy();
+
+      // Simulate NetInfo flipping back online while the screen is mounted.
+      mockNetwork.mockReturnValue({ isOffline: false });
+      rerender(
+        <TradeDetailScreen
+          navigation={navigation as never}
+          route={{ params: { tradeId: TRADE_ID } } as never}
+        />,
+      );
+
+      expect(getByText('Saved trade details need refresh')).toBeTruthy();
+      expect(getByText(/You're back online/)).toBeTruthy();
+
+      fireEvent.press(getByTestId('cached-trade-refresh'));
+      expect(fetchTrade).toHaveBeenCalledWith(TRADE_ID);
+      expect(fetchTrade).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the refreshing state while a cached refresh is in flight', () => {
+      mockStore({ currentTradeIsCached: true, isLoading: true, currentTrade: makeTrade() });
+      const { getByText, getByTestId } = renderScreen();
+
+      expect(getByText('Saved trade details need refresh')).toBeTruthy();
+      expect(getByText('Refreshing…')).toBeTruthy();
+      expect(getByTestId('cached-trade-refresh').props.accessibilityState).toEqual({
+        disabled: true,
+        busy: true,
+      });
+    });
+
+    it('hides the cached banner once fresh trade details load', () => {
+      mockStore({ currentTradeIsCached: false });
+      const { queryByTestId } = renderScreen();
+
+      expect(queryByTestId('cached-trade-banner')).toBeNull();
+    });
+  });
+
+  describe('enlarged text support', () => {
+    it('stacks the header at large font scales', () => {
+      mockLargeText.mockReturnValue({ fontScale: 2, isLargeText: true });
+      const { getByTestId } = renderScreen();
+
+      const headerStyle = StyleSheet.flatten(getByTestId('trade-detail-header').props.style);
+      expect(headerStyle.flexDirection).toBe('column');
+      expect(getByTestId('trade-detail-header').props.children).toBeTruthy();
+    });
+
+    it('keeps the dispute modal scrollable and stacks its actions at large text', () => {
+      mockLargeText.mockReturnValue({ fontScale: 2, isLargeText: true });
+      const { getByText, getByTestId } = renderScreen();
+
+      fireEvent.press(getByText('⚠️ Initiate Dispute'));
+
+      expect(getByTestId('trade-dispute-modal-scroll')).toBeTruthy();
+      const actionsStyle = StyleSheet.flatten(
+        getByTestId('trade-dispute-modal-actions').props.style,
+      );
+      expect(actionsStyle.flexDirection).toBe('column');
+      expect(getByText('Describe the issue with this trade:')).toBeTruthy();
+      expect(getByText('Submit')).toBeTruthy();
     });
   });
 

@@ -36,6 +36,10 @@ export default function Step2Negotiation() {
     }));
   };
 
+  const errorIdMap = {
+    deliveryDays: "err-deliveryDays",
+  };
+
   const handleReview = () => {
     const allTouched: Record<string, boolean> = {};
     for (const key of ["buyerRatio", "sellerRatio", "deliveryDays"]) {
@@ -121,9 +125,10 @@ export default function Step2Negotiation() {
             setErrors((prev) => ({ ...prev, deliveryDays: "" }));
           }}
           onBlur={() => handleBlur("deliveryDays")}
+          aria-describedby={data.deliveryDays ? "" : "err-deliveryDays"}
           className="bg-bg-input border border-border-default rounded-md px-4 py-3 text-text-primary focus:outline-none focus:border-border-focus"
         />
-        {errors.deliveryDays && touched.deliveryDays && <p role="alert" aria-live="polite" className="text-status-danger text-xs mt-1">{errors.deliveryDays}</p>}
+        {errors.deliveryDays && touched.deliveryDays && <p role="alert" aria-live="polite" id="err-deliveryDays" className="text-status-danger text-xs mt-1">{errors.deliveryDays}</p>}
       </div>
 
       {/* Notes */}

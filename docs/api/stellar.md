@@ -209,3 +209,11 @@ for converting `sourceAsset` into the trade settlement asset (USDC).
 
 `400` with `{ "error": "Missing sourceAmount or sourceAsset" }` if either
 required parameter is absent.
+
+For quote caching TTLs, expiry boundaries, off-chain/on-chain slippage
+protection, and failure recovery, see
+[Path-Payment Quote Expiry and Slippage Behavior](../path-payment-quote-expiry-and-slippage.md).
+
+Before offering path payments from a new local currency, work through
+[country-payment-onboarding.md](../country-payment-onboarding.md): it covers the
+liquidity, cash-out and compliance checks a country needs first.

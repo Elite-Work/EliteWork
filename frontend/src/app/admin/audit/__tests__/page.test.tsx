@@ -66,6 +66,7 @@ function makeEntry(overrides = {}) {
     actorAddress: "GADMIN1234567890",
     targetReference: "GDEST1234567890",
     note: "Reclaiming funds per OPS-42",
+    outcome: "SUCCESS",
     createdAt: "2026-07-05T12:00:00.000Z",
     ...overrides,
   };
@@ -118,7 +119,20 @@ describe("AdminAuditHistoryPage", () => {
       expect(screen.getByText("Treasury Withdraw")).toBeInTheDocument();
     });
     expect(screen.getByText(/GADMIN1234567890/)).toBeInTheDocument();
+    expect(screen.getByTestId("audit-outcome")).toHaveTextContent("Successful");
     expect(mockTrackAdminEvent).toHaveBeenCalledWith("admin_audit_page_view", "success", { page: 1 });
+  });
+
+  it("shows failed admin actions with an explicit outcome", async () => {
+    mockList.mockResolvedValueOnce({
+      items: [makeEntry({ outcome: "FAILURE", note: "HTTP 409" })],
+      pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    });
+
+    render(<AdminAuditHistoryPage />);
+
+    expect(await screen.findByTestId("audit-outcome")).toHaveTextContent("Failed");
+    expect(screen.getByText("Note: HTTP 409")).toBeInTheDocument();
   });
 
   it("shows a ForbiddenState when the backend returns a 403", async () => {

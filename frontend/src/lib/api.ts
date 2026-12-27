@@ -42,6 +42,14 @@ export type {
 } from "./api/types";
 
 export type {
+  CooperativeInvitation,
+  CooperativeManagement,
+  CooperativeMember,
+  CooperativeSummary,
+  MyCooperativeInvitation,
+} from "./api/cooperatives";
+
+export type {
   ClawbackPreviewRequest,
   ClawbackPreviewResponse,
   ResumeStreamRequest,

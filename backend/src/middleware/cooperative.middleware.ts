@@ -1,4 +1,6 @@
-import { Response, NextFunction } from "express";
+import { NextFunction, RequestHandler, Response } from "express";
+import { CooperativeRole, PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../lib/db";
 import { AuthRequest } from "../services/auth.service";
 import { isCooperativeAdmin, getCooperativeMembers } from "../lib/cooperativeAccess";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
@@ -56,6 +58,87 @@ export const requireCooperativeAdmin = (req: AuthRequest, res: Response, next: N
 
   next();
 };
+
+/**
+ * Guard management endpoints using persisted cooperative membership. The
+ * cooperative must exist and the caller must be a stored admin, a legacy
+ * cooperative admin, or a global admin. The URL id is never treated as proof
+ * of membership.
+ */
+export function requirePersistentCooperativeAdmin(
+  prisma: PrismaClient = defaultPrisma,
+): RequestHandler {
+  return async (req: AuthRequest, res: Response, next: NextFunction) => {
+    const caller = req.user?.walletAddress?.trim().toLowerCase();
+    if (!caller) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    const cooperativeId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+    try {
+      const cooperative = await prisma.cooperative.findUnique({
+        where: { id: cooperativeId },
+        select: {
+          id: true,
+          members: {
+            where: { walletAddress: caller },
+            select: { role: true },
+          },
+        },
+      });
+      if (!cooperative) {
+        res.status(404).json({ error: "Cooperative not found" });
+        return;
+      }
+
+      const isGlobalAdmin = getAdminAllowlistLowercase().has(caller);
+      const persistedRole = cooperative.members[0]?.role;
+      const isLegacyAdmin = persistedRole === undefined && isCooperativeAdmin(cooperativeId, caller);
+      if (!isGlobalAdmin && persistedRole !== CooperativeRole.ADMIN && !isLegacyAdmin) {
+        res.status(403).json({ error: "Forbidden: cooperative admin access required" });
+        return;
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+/** Uses the durable cooperative roster while retaining the pilot env allowlists. */
+export function requirePersistentCooperativeMember(
+  prisma: PrismaClient = defaultPrisma,
+): RequestHandler {
+  return async (req: AuthRequest, res: Response, next: NextFunction) => {
+    const caller = req.user?.walletAddress?.trim().toLowerCase();
+    if (!caller) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    const cooperativeId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+    try {
+      const membership = await prisma.cooperativeMember.findUnique({
+        where: { cooperativeId_walletAddress: { cooperativeId, walletAddress: caller } },
+        select: { role: true },
+      });
+      const legacyMember = getCooperativeMembers(cooperativeId).includes(caller);
+      if (
+        membership ||
+        legacyMember ||
+        isCooperativeAdmin(cooperativeId, caller) ||
+        getAdminAllowlistLowercase().has(caller)
+      ) {
+        next();
+        return;
+      }
+      res.status(403).json({ error: "Forbidden: cooperative member access required" });
+    } catch (error) {
+      next(error);
+    }
+  };
+}
 
 /**
  * Express middleware to restrict an endpoint to cooperative members.

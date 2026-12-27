@@ -239,9 +239,9 @@ export default function WalletConnectScreen({ navigation }: Props) {
             <WalletPinUnlock
               onSubmit={handlePinSubmit}
               message={
-                pinRequired
-                  ? `Face ID / fingerprint failed ${BIOMETRIC_ATTEMPTS_BEFORE_PIN} times. Enter the PIN you set for this wallet.`
-                  : 'Biometrics are unavailable on this device. Enter your wallet PIN.'
+                !biometricsAvailable
+                  ? 'Biometrics are unavailable on this device. Enter your wallet PIN.'
+                  : `Face ID / fingerprint failed ${BIOMETRIC_ATTEMPTS_BEFORE_PIN} times. Enter the PIN you set for this wallet.`
               }
               onUseDifferentWallet={handleConnect}
               disabled={connecting}

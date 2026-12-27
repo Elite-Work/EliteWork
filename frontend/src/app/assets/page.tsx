@@ -437,8 +437,9 @@ function AssetTable({
             const statusKey = trade.status.toLowerCase().replace(/_/g, "");
             const pill = STATUS_STYLES[statusKey] ?? "text-text-muted bg-surface-2 border border-border-default";
             const displayStatus = trade.status.toLowerCase().replace(/_/g, " ");
-            const deadlineInfo = getDeadlineInfo(trade);
-            const deadlineLabel = formatDeadlineLabel(deadlineInfo);
+            const timezone = "America/Lagos"; // Participant's selected timezone
+            const deadlineInfo = getDeadlineInfo(trade, undefined, undefined, timezone);
+            const deadlineLabel = formatDeadlineLabel(deadlineInfo, timezone);
             const deadlineTone =
               deadlineInfo.state === "overdue"
                 ? "text-status-danger"
@@ -466,7 +467,7 @@ function AssetTable({
                   {deadlineLabel && (
                     <p
                       className={`text-[11px] mt-0.5 font-medium ${deadlineTone}`}
-                      title={deadlineInfo.deadline?.toLocaleString()}
+                      title={deadlineInfo.deadline?.toLocaleString({ timeZone: timezone })}
                     >
                       {deadlineLabel}
                     </p>

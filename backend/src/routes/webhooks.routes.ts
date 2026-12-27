@@ -4,12 +4,14 @@ import crypto from 'crypto';
 import { prisma } from '../lib/db';
 import { authMiddleware, AuthRequest } from '../middleware/auth.middleware';
 import { validateRequest } from '../middleware/validateRequest';
+import { appLogger } from '../middleware/logger';
+import { validateWebhookDestination } from '../lib/webhookEgressPolicy';
 
 const router = Router();
 
 // Zod schemas for validation
 const createWebhookSchema = z.object({
-  url: z.string().url('Invalid URL format'),
+  url: z.string().trim().url('Invalid URL format').max(500, 'URL must be at most 500 characters'),
   events: z.array(z.string()).min(1, 'At least one event is required'),
   secret: z.string().optional(),
 });
@@ -51,6 +53,19 @@ router.post(
         return res.status(401).json({ error: 'Unauthorized' });
       }
 
+      const destination = validateWebhookDestination(url);
+      if (!destination.allowed) {
+        appLogger.warn(
+          { reason: destination.reason },
+          'Webhook registration rejected by egress policy',
+        );
+        return res.status(400).json({
+          error: 'Webhook URL is not allowed by the egress policy',
+          code: 'WEBHOOK_DESTINATION_NOT_ALLOWED',
+          reason: destination.reason,
+        });
+      }
+
       const userId = await getUserIdFromWallet(walletAddress);
       if (!userId) {
         return res.status(404).json({ error: 'User not found' });
@@ -63,7 +78,7 @@ router.post(
       // Create webhook subscription
       const webhook = await prisma.webhookSubscription.create({
         data: {
-          url,
+          url: destination.url,
           events,
           secretHash,
           userId,
@@ -80,7 +95,7 @@ router.post(
         createdAt: webhook.createdAt,
       });
     } catch (error) {
-      console.error('Error creating webhook:', error);
+      appLogger.error({ err: error instanceof Error ? error.message : 'unknown' }, 'Error creating webhook');
       res.status(500).json({ error: 'Failed to create webhook' });
     }
   }

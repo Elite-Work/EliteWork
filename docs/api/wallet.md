@@ -91,7 +91,9 @@ The result is wrapped in `routes`:
 
 Quotes move with the market. Use `freshnessMs`/`quotedAt` to decide whether
 a quote is still fresh enough to show or act on, and set your own slippage
-bounds when building the actual payment.
+bounds when building the actual payment. For detailed TTL expiry rules,
+`isQuoteWithinSlippage` bounds, transaction timeouts, and recovery procedures,
+see [Path-Payment Quote Expiry and Slippage Behavior](../path-payment-quote-expiry-and-slippage.md).
 
 | Status | Meaning |
 |---|---|

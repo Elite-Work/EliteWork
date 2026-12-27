@@ -98,7 +98,7 @@ mod local_deployment_tests {
     /// Test that fee_bps validation works correctly for local deployments
     /// (prevents invalid configurations).
     #[test]
-    #[should_panic(expected = "fee_bps must not exceed 10000")]
+    #[should_panic(expected = "fee_bps must not exceed MAX_FEE_BPS")]
     fn test_initialize_rejects_invalid_fee_bps() {
         let env = Env::default();
         env.mock_all_auths();
@@ -170,9 +170,9 @@ mod local_deployment_tests {
         let token = Address::generate(&env);
         let treasury = Address::generate(&env);
 
-        // Should succeed — 10000 bps is the maximum allowed
-        client.initialize(&admin, &token, &treasury, &10_000_u32, &token);
+        // Should succeed — MAX_FEE_BPS is the maximum allowed
+        client.initialize(&admin, &token, &treasury, &500_u32, &token);
 
-        assert_eq!(client.get_fee_bps(), 10_000);
+        assert_eq!(client.get_fee_bps(), 500);
     }
 }

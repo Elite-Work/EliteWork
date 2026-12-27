@@ -1,13 +1,22 @@
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
+import { isPrivateOrInternalIp, stripIpBracketsAndZone } from "../lib/networkSafety";
+
+export { isPrivateOrInternalIp } from "../lib/networkSafety";
 import axios from "axios";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
 import { EvidenceStorageTimeoutError, IPFSService, ServiceUnavailableError } from "./ipfs.service";
+import { recordIpfsRetrievalAttempt } from "../lib/metrics";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
+import {
+    getCooperativeIdsForWallet,
+    getCooperativeMemberWallets,
+} from "../lib/cooperativeAccess";
 import { evaluateEvidenceRetention, hasActiveDispute } from "../lib/evidenceRetention";
 import { env, runtimeEnvValue } from "../config/env";
 import { appLogger } from "../middleware/logger";
+import { isValidIpfsCid } from "../lib/ipfsCid";
 
 export class EvidenceAccessDeniedError extends Error {
     status = 403;
@@ -60,6 +69,28 @@ export class EvidenceScanError extends Error {
     }
 }
 
+export type EvidenceQuotaScope = "account" | "cooperative";
+
+export class EvidenceUploadQuotaExceededError extends Error {
+    status = 429;
+    constructor(
+        readonly scope: EvidenceQuotaScope,
+        readonly limit: number,
+        readonly windowMs: number,
+    ) {
+        super("Evidence upload quota exceeded");
+        this.name = "EvidenceUploadQuotaExceededError";
+    }
+}
+
+export class EvidenceUploadQuotaUnavailableError extends Error {
+    status = 503;
+    constructor() {
+        super("Evidence upload quota check unavailable");
+        this.name = "EvidenceUploadQuotaUnavailableError";
+    }
+}
+
 export interface EvidenceScanResult {
     clean: boolean;
     reason?: string;
@@ -82,137 +113,6 @@ const BLOCKED_GATEWAY_HOSTNAMES = new Set([
     "ip6-loopback",
 ]);
 const BLOCKED_GATEWAY_SUFFIXES = [".localhost", ".local", ".internal", ".localdomain"];
-
-function stripIpBracketsAndZone(rawHost: string): string {
-    const trimmed = rawHost.trim().toLowerCase();
-    const unbracketed =
-        trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
-    const zoneIndex = unbracketed.indexOf("%");
-    return zoneIndex === -1 ? unbracketed : unbracketed.slice(0, zoneIndex);
-}
-
-function isPrivateOrInternalIpv4Octets(octets: number[]): boolean {
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-        return true;
-    }
-    const [a, b, c] = octets;
-    return (
-        a === 0 || // "this" network (0.0.0.0/8)
-        a === 10 || // RFC 1918 private (10.0.0.0/8)
-        (a === 100 && b >= 64 && b <= 127) || // RFC 6598 CGNAT (100.64.0.0/10)
-        a === 127 || // loopback (127.0.0.0/8)
-        (a === 169 && b === 254) || // link-local & cloud metadata (169.254.0.0/16)
-        (a === 172 && b >= 16 && b <= 31) || // RFC 1918 private (172.16.0.0/12)
-        (a === 192 && b === 0 && c === 0) || // IETF protocol assignments (192.0.0.0/24)
-        (a === 192 && b === 168) || // RFC 1918 private (192.168.0.0/16)
-        (a === 198 && (b === 18 || b === 19)) || // benchmarking (198.18.0.0/15)
-        a >= 224 // multicast (224.0.0.0/4) & reserved/broadcast (240.0.0.0/4)
-    );
-}
-
-function parseIpv6Hextets(ip: string): number[] | null {
-    const halves = ip.split("::");
-    if (halves.length > 2) return null;
-
-    const parseSide = (side: string): number[] | null => {
-        if (!side) return [];
-        const out: number[] = [];
-        for (const part of side.split(":")) {
-            if (part.includes(".")) {
-                const octets = part.split(".").map(Number);
-                if (
-                    octets.length !== 4 ||
-                    octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
-                ) {
-                    return null;
-                }
-                out.push(octets[0] * 256 + octets[1], octets[2] * 256 + octets[3]);
-                continue;
-            }
-            if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
-            out.push(parseInt(part, 16));
-        }
-        return out;
-    };
-
-    const left = parseSide(halves[0]);
-    if (!left) return null;
-    if (halves.length === 1) {
-        return left.length === 8 ? left : null;
-    }
-    const right = parseSide(halves[1]);
-    if (!right) return null;
-    const missing = 8 - left.length - right.length;
-    if (missing < 1) return null;
-    return [...left, ...Array<number>(missing).fill(0), ...right];
-}
-
-function extractIpv4OctetsFromHextets(hi: number, lo: number): number[] {
-    return [Math.floor(hi / 256), hi % 256, Math.floor(lo / 256), lo % 256];
-}
-
-/**
- * Return true if an IP literal (IPv4 or IPv6, optionally bracketed) belongs to
- * loopback, private, link-local, metadata, CGNAT, multicast, or reserved ranges.
- */
-export function isPrivateOrInternalIp(rawIp: string): boolean {
-    const ip = stripIpBracketsAndZone(rawIp);
-    const version = isIP(ip);
-    if (version === 4) {
-        return isPrivateOrInternalIpv4Octets(ip.split(".").map(Number));
-    }
-    if (version !== 6) {
-        return false;
-    }
-
-    const h = parseIpv6Hextets(ip);
-    if (!h) return true;
-
-    const isAllZeroPrefix6 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
-    // Unspecified (::), loopback (::1), or deprecated IPv4-compatible (::/96)
-    if (isAllZeroPrefix6) {
-        if (h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
-        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[6], h[7]));
-    }
-    // IPv4-mapped (::ffff:0:0/96) — Node's URL parser normalizes ::ffff:127.0.0.1 to ::ffff:7f00:1
-    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
-        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[6], h[7]));
-    }
-    // IPv4-translated (::ffff:0:0:0/96)
-    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
-        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[6], h[7]));
-    }
-    // NAT64 well-known / local-use prefixes (64:ff9b::/96, 64:ff9b:1::/48)
-    if (h[0] === 0x0064 && h[1] === 0xff9b && (h[2] === 1 || (h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0))) {
-        return true;
-    }
-    // Discard-only prefix (0100::/64)
-    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) {
-        return true;
-    }
-    // 6to4 tunneling (2002::/16) embeds IPv4 in hextets 1..2
-    if (h[0] === 0x2002) {
-        return isPrivateOrInternalIpv4Octets(extractIpv4OctetsFromHextets(h[1], h[2]));
-    }
-    // Teredo tunneling (2001::/32)
-    if (h[0] === 0x2001 && h[1] === 0x0000) {
-        return true;
-    }
-    // Unique Local Addresses (fc00::/7 — includes AWS IPv6 IMDS fd00:ec2::254)
-    if (h[0] >= 0xfc00 && h[0] <= 0xfdff) {
-        return true;
-    }
-    // Link-local unicast (fe80::/10)
-    if (h[0] >= 0xfe80 && h[0] <= 0xfebf) {
-        return true;
-    }
-    // Multicast (ff00::/8)
-    if (h[0] >= 0xff00) {
-        return true;
-    }
-
-    return false;
-}
 
 /**
  * Validate that an IPFS gateway base URL uses http/https and targets a non-private,
@@ -259,9 +159,38 @@ function isAxiosTimeout(error: unknown): boolean {
     return code === "ECONNABORTED" || code === "ETIMEDOUT";
 }
 
+/**
+ * Sanitize an uploaded filename before it reaches IPFS metadata, logs, or the
+ * database. Strips path traversal, HTML tags, control characters, and shell/
+ * log-injection punctuation, and falls back to a safe default if nothing
+ * usable remains. The result is always <= 255 chars.
+ */
+export function sanitizeEvidenceFilename(rawName: string, mimetype: string): string {
+    const extension = mimetype === "video/webm" ? ".webm" : ".mp4";
+    const raw = typeof rawName === "string" ? rawName : "";
+    // Strip HTML tags before splitting on path separators: closing tags like
+    // `</script>` contain a slash that must not be mistaken for a path.
+    const withoutTags = raw.replace(/<[^>]*>/g, "");
+    const basename = withoutTags.split(/[\\/]/).pop() ?? "";
+
+    const baseWithoutExtension = basename
+        .replace(/\.(?:mp4|webm)$/i, "")
+        .replace(/[^A-Za-z0-9._-]+/g, "")
+        .replace(/\.{2,}/g, ".")
+        .replace(/^\.+|\.+$/g, "");
+
+    if (!baseWithoutExtension || baseWithoutExtension === "evidence") {
+        return `evidence${extension}`;
+    }
+
+    const maxBaseLength = 255 - extension.length;
+    const clipped = baseWithoutExtension.slice(0, maxBaseLength);
+    return `${clipped}${extension}`;
+}
+
 type EvidenceDatabase = {
     trade: Pick<PrismaClient["trade"], "findUnique">;
-    tradeEvidence: Pick<PrismaClient["tradeEvidence"], "findMany" | "create">;
+    tradeEvidence: Pick<PrismaClient["tradeEvidence"], "findMany" | "create" | "count">;
 };
 
 export class EvidenceService {
@@ -306,13 +235,17 @@ export class EvidenceService {
 
         return records.map((r) => {
             const retentionExpired = evaluateEvidenceRetention(r.createdAt).expired;
+            const signed = retentionExpired
+                ? null
+                : this.ipfs.getSignedFileUrl(r.cid, undefined, callerAddress);
             return {
                 id: r.id,
                 cid: retentionExpired ? "redacted" : r.cid,
                 filename: retentionExpired ? "redacted" : r.filename,
                 mimeType: r.mimeType,
                 uploadedBy: retentionExpired && !isAdmin ? "redacted" : r.uploadedBy,
-                url: retentionExpired ? null : this.resolveGatewayUrl(r.cid),
+                url: signed ? signed.url : null,
+                expiresAt: signed ? signed.expiresAt : null,
                 createdAt: r.createdAt,
                 retentionExpired,
             };
@@ -358,18 +291,23 @@ export class EvidenceService {
             throw new EvidenceValidationError("File too large");
         }
 
+        // Cap cumulative uploads per account and per cooperative before any
+        // IPFS work happens. Checks fail closed if the count cannot be read.
+        await this.assertUploadQuota(caller);
+
         const scan = await this.runEvidenceScan(file);
         if (!scan.clean) {
             throw new EvidenceValidationError(scan.reason || "Evidence blocked by malware scanner");
         }
 
-        const cid = await this.ipfs.uploadFile(file.buffer, file.originalname);
+        const safeFilename = sanitizeEvidenceFilename(file.originalname, file.mimetype);
+        const cid = await this.ipfs.uploadFile(file.buffer, safeFilename);
 
         const record = await this.prisma.tradeEvidence.create({
             data: {
                 tradeId,
                 cid,
-                filename: file.originalname,
+                filename: safeFilename,
                 mimeType: file.mimetype,
                 uploadedBy: caller,
             },
@@ -378,8 +316,70 @@ export class EvidenceService {
         return {
             evidenceId: record.id,
             cid,
-            ipfsUrl: this.resolveGatewayUrl(cid),
+            ipfsUrl: signed.url,
+            expiresAt: signed.expiresAt,
         };
+    }
+
+    /**
+     * Enforce cumulative upload caps for an account and every cooperative the
+     * account belongs to within EVIDENCE_UPLOAD_QUOTA_WINDOW_MS.
+     *
+     * Fails closed: an unreadable/invalid count raises
+     * EvidenceUploadQuotaUnavailableError instead of allowing the upload.
+     * Error logs contain no wallet address or cooperative ID.
+     */
+    async assertUploadQuota(callerAddress: string): Promise<void> {
+        const caller = callerAddress.trim().toLowerCase();
+        const windowMs = runtimeEnvValue("EVIDENCE_UPLOAD_QUOTA_WINDOW_MS");
+        const accountLimit = runtimeEnvValue("EVIDENCE_ACCOUNT_UPLOAD_LIMIT");
+        const cooperativeLimit = runtimeEnvValue("EVIDENCE_COOPERATIVE_UPLOAD_LIMIT");
+        const since = new Date(Date.now() - windowMs);
+
+        const countUploads = async (wallets: string[]): Promise<number> => {
+            const uniqueWallets = [...new Set(wallets.map((wallet) => wallet.trim().toLowerCase()).filter(Boolean))];
+            if (uniqueWallets.length === 0) return 0;
+            try {
+                const counter = this.prisma.tradeEvidence?.count;
+                if (typeof counter !== "function") {
+                    throw new Error("TradeEvidence counter unavailable");
+                }
+                const count = await counter.call(this.prisma.tradeEvidence, {
+                    where: {
+                        uploadedBy: { in: uniqueWallets },
+                        createdAt: { gte: since },
+                    },
+                });
+                if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
+                    throw new Error("Invalid TradeEvidence counter result");
+                }
+                return count;
+            } catch (err) {
+                appLogger.error(
+                    { errorName: err instanceof Error ? err.name : "UnknownError" },
+                    "[EvidenceService] Evidence upload quota check failed",
+                );
+                throw new EvidenceUploadQuotaUnavailableError();
+            }
+        };
+
+        const accountCount = await countUploads([caller]);
+        if (accountCount >= accountLimit) {
+            throw new EvidenceUploadQuotaExceededError("account", accountLimit, windowMs);
+        }
+
+        for (const cooperativeId of getCooperativeIdsForWallet(caller)) {
+            const wallets = getCooperativeMemberWallets(cooperativeId);
+            wallets.push(caller);
+            const cooperativeCount = await countUploads(wallets);
+            if (cooperativeCount >= cooperativeLimit) {
+                throw new EvidenceUploadQuotaExceededError(
+                    "cooperative",
+                    cooperativeLimit,
+                    windowMs,
+                );
+            }
+        }
     }
 
     /**
@@ -389,6 +389,9 @@ export class EvidenceService {
      * trades, so one permitted, unexpired record is enough.
      */
     async authorizeEvidenceAccess(cid: string, callerAddress: string): Promise<void> {
+        if (!isValidIpfsCid(cid)) {
+            throw new EvidenceValidationError("Invalid IPFS CID");
+        }
         const records = await this.prisma.tradeEvidence.findMany({
             where: { cid },
             include: { trade: { include: { dispute: true } } },
@@ -434,10 +437,12 @@ export class EvidenceService {
 
         // The limit the last failure ran into, or null if it was not a timeout.
         let exceededMs: number | null = null;
+        let attemptedGateways = 0;
         for (const url of urls) {
             if (this.isGatewayCircuitOpen(url)) {
                 continue;
             }
+            attemptedGateways += 1;
 
             // Failover shares one budget, so adding gateways cannot add wait time.
             const remainingMs = totalTimeoutMs - (Date.now() - startedAt);
@@ -466,6 +471,7 @@ export class EvidenceService {
                     throw new Error(`IPFS gateway redirect blocked (status ${response.status})`);
                 }
                 this.onGatewaySuccess(url);
+                recordIpfsRetrievalAttempt("success", "headers", Date.now() - startedAt);
                 response.data = this.withIdleTimeout(response.data, url);
                 return response;
             } catch (err) {
@@ -489,12 +495,19 @@ export class EvidenceService {
         }
 
         if (exceededMs !== null) {
+            const elapsedMs = Date.now() - startedAt;
+            recordIpfsRetrievalAttempt("timeout", "headers", elapsedMs);
             throw new EvidenceStorageTimeoutError(
                 "stream_headers",
                 exceededMs,
-                Date.now() - startedAt,
+                elapsedMs,
             );
         }
+        recordIpfsRetrievalAttempt(
+            attemptedGateways === 0 ? "circuit_open" : "gateway_error",
+            "headers",
+            Date.now() - startedAt,
+        );
         throw new ServiceUnavailableError();
     }
 
@@ -509,6 +522,7 @@ export class EvidenceService {
         const idleMs = runtimeEnvValue("IPFS_STREAM_IDLE_TIMEOUT_MS");
         const onStall = () => {
             this.onGatewayFailure(url);
+            recordIpfsRetrievalAttempt("timeout", "body", idleMs);
             appLogger.warn(
                 { gateway: new URL(url).hostname, timeoutMs: idleMs },
                 "[EvidenceService] IPFS gateway stopped sending data mid-stream",
@@ -590,13 +604,7 @@ export class EvidenceService {
     }
 
     private static isSafeCid(cid: string): boolean {
-        if (!cid || cid.includes("..") || /[/?#@\\%]/.test(cid)) {
-            return false;
-        }
-        return ![...cid].some((ch) => {
-            const code = ch.charCodeAt(0);
-            return code <= 0x20 || code === 0x7f;
-        });
+        return isValidIpfsCid(cid);
     }
 
     private resolveGatewayUrls(cid: string): string[] {

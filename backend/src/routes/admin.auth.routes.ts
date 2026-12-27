@@ -10,6 +10,7 @@ import { RATE_LIMIT_CONFIG } from "../config/rateLimit";
 import { runtimeEnvValue } from "../config/env";
 import { prisma } from "../lib/db";
 import { csrfToken } from "../middleware/csrf.middleware";
+import { appLogger } from "../middleware/logger";
 
 function toIso(seconds: number | undefined): string | null {
   return typeof seconds === "number"
@@ -153,7 +154,9 @@ export function createAdminAuthRouter(): Router {
           return;
         }
 
-        const expiresAt = req.user?.exp || Math.floor(Date.now() / 1000) + 86400;
+        const now = Math.floor(Date.now() / 1000);
+        const maxTokenTtl = Math.max(86400, runtimeEnvValue("ADMIN_BOUND_JWT_EXPIRES_IN"));
+        const expiresAt = Math.max(req.user?.exp ?? now, now + maxTokenTtl);
         await AuthService.revokeToken(jtiToRevoke, expiresAt);
         // Best-effort registry cleanup (only relevant when binding is on); the
         // denylist above is what actually stops the token.
@@ -167,7 +170,7 @@ export function createAdminAuthRouter(): Router {
           revokedAt: new Date().toISOString(),
         });
       } catch (error) {
-        console.error("REVOKE HANDLER ERROR:", error);
+        appLogger.error({ error }, "REVOKE HANDLER ERROR");
         res.status(500).json({ error: "Failed to revoke admin session" });
       }
     },
@@ -192,13 +195,17 @@ export function createAdminAuthRouter(): Router {
           return;
         }
 
-        const tokenVersion = await AuthService.bumpTokenVersion(walletAddress);
+        const tokenVersion = await AuthService.revokeAllSessions(walletAddress);
+        const reason =
+          typeof req.body?.reason === "string"
+            ? req.body.reason.trim().slice(0, 500) || null
+            : null;
         await prisma.adminActionAudit.create({
           data: {
             action: "REVOKE_ALL_SESSIONS",
             actorAddress: req.user!.walletAddress,
             targetReference: walletAddress.toLowerCase(),
-            note: req.body?.reason && typeof req.body.reason === "string" ? req.body.reason : null,
+            note: reason,
           },
         });
 
@@ -209,7 +216,7 @@ export function createAdminAuthRouter(): Router {
           revokedAt: new Date().toISOString(),
         });
       } catch (error) {
-        console.error("REVOKE ALL HANDLER ERROR:", error);
+        appLogger.error({ error }, "REVOKE ALL HANDLER ERROR");
         res.status(500).json({ error: "Failed to revoke sessions" });
       }
     },

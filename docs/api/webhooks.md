@@ -31,7 +31,7 @@ HMAC signature instead of a bearer token and is **only** mounted at
 
 | Field | Required | Notes |
 |---|---|---|
-| `url` | yes | Must be a valid URL |
+| `url` | yes | Must be a valid HTTPS URL on the approved egress allowlist (`WEBHOOK_EGRESS_ALLOWLIST`). Private, loopback, link-local, metadata, credentialed, non-443 and unallowlisted destinations are rejected |
 | `events` | yes | At least one event name. See [Events](#events) |
 | `secret` | no | Shared secret used to [sign deliveries](#verifying-deliveries). If you omit it, the server generates a random 64-character hex secret |
 
@@ -54,7 +54,7 @@ delete the webhook and register a new one.
 
 | Status | Meaning |
 |---|---|
-| `400` | `VALIDATION_ERROR`: invalid `url`, or `events` is empty. See [errors.md](./errors.md) |
+| `400` | `VALIDATION_ERROR`: invalid `url`, or `events` is empty. `WEBHOOK_DESTINATION_NOT_ALLOWED` when the URL fails the egress policy (`reason` gives a bounded code such as `not_allowlisted` or `private_address`) |
 | `401` | Missing/invalid token |
 | `404` | `{ "error": "User not found" }`. The wallet has no user record yet |
 | `500` | `{ "error": "Failed to create webhook" }` |
@@ -107,6 +107,18 @@ Deletes one of the caller's webhooks. `:id` must be numeric.
 
 There's no update endpoint. To change a webhook's URL or events, delete it
 and register a new one.
+
+## Egress policy
+
+Outbound webhook destinations are validated at registration **and** again at
+delivery time; a delivery that fails the policy is skipped without making an
+HTTP request (fail-closed). The policy requires HTTPS on port 443, rejects
+embedded credentials and private/reserved hosts, and requires the host to
+appear in `WEBHOOK_EGRESS_ALLOWLIST` (comma-separated; exact hosts or `*.example.com`
+/ `.example.com` subdomain patterns). An empty allowlist approves no
+destinations. Redirects are never followed, so a 3xx response cannot escape
+the allowlist. Delivery logs record only the destination hostname and a reason
+code — never the full URL, query string or secret.
 
 ## Events
 

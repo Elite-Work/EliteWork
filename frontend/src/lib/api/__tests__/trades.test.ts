@@ -50,6 +50,32 @@ describe("tradesApi consumer contract", () => {
     expect(lastCall().url).toBe(`${BASE}/trades/stats`);
   });
 
+  it("downloadArchive: downloads the authenticated user's CSV export", async () => {
+    const csv = new Blob(["tradeId,status\n42,COMPLETED"]);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      blob: async () => csv,
+    }) as unknown as typeof fetch;
+
+    await expect(tradesApi.downloadArchive(TOKEN)).resolves.toBe(csv);
+
+    const { url, options } = lastCall();
+    expect(url).toBe(`${BASE}/trades/export?format=csv`);
+    expect(options.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("downloadArchive: surfaces API failures instead of returning an empty archive", async () => {
+    mockFetchOnce({ error: "Unauthorized" }, 401);
+
+    await expect(tradesApi.downloadArchive(TOKEN)).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+      message: "Unauthorized",
+    });
+  });
+
   it("create: POST /trades with JSON body and idempotency headers", async () => {
     mockFetchOnce({ tradeId: "42", unsignedXdr: "AAAA" }, 201);
     const payload = {
